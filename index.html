@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Penny — simple money</title>
+<meta name="description" content="A simple, visual money tracker. No account. Your data stays on your device.">
+<meta name="theme-color" content="#F6F5F1">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Penny">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<nav class="nav" aria-label="Main">
+  <div class="brand"><img src="icons/icon.svg" alt="" width="36" height="36"><b>Penny</b></div>
+  <button class="tab on" data-act="go" data-view="home">
+    <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg><span>Home</span>
+  </button>
+  <button class="tab" data-act="go" data-view="activity">
+    <svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Activity</span>
+  </button>
+  <button class="fab" data-act="add" aria-label="Add money in or out">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
+  </button>
+  <button class="tab" data-act="go" data-view="insights">
+    <svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>Insights</span>
+  </button>
+  <button class="tab" data-act="go" data-view="more">
+    <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg><span>More</span>
+  </button>
+</nav>
+
+<main id="view" class="view" tabindex="-1"></main>
+
+<div id="sheet" class="overlay" hidden></div>
+<div id="modal" class="overlay" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<div id="fx" class="fx" aria-hidden="true"></div>
+
+<noscript><p style="padding:24px">Penny needs JavaScript to run.</p></noscript>
+<script src="js/export.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
