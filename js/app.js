@@ -259,6 +259,7 @@ function vMore() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   let curNames; try { curNames = new Intl.DisplayNames(undefined, { type: 'currency' }); } catch {}
+  const aiCfg = window.PennyAI.loadCfg(), aiOn = window.PennyAI.ready(aiCfg);
   const seg = (v, l) => `<button class="${st.theme === v ? 'on' : ''}" data-act="theme" data-v="${v}">${l}</button>`;
   return `<header class="head"><h1>More</h1></header>
   <section class="card"><h2>Take it with you</h2>
@@ -269,6 +270,12 @@ function vMore() {
   ${standalone ? '' : `<section class="card"><h2>Put Penny on your home screen</h2>
     ${installEvt ? '<button class="btn" style="width:100%" data-act="install">Install app</button>'
       : `<p class="sub">${ios ? 'In Safari, tap <b>Share</b> <span aria-hidden="true">⬆️</span> then <b>Add to Home Screen</b>.' : 'Open your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.'} It works offline, like a real app.</p>`}</section>`}
+  <section class="card"><h2>Smart import <span class="tag">Optional</span></h2>
+    ${aiOn ? `<button class="btn" style="width:100%" data-act="import">✨ Read a bank statement</button>
+      <button class="set" style="margin-top:6px" data-act="ai-settings"><span><b>AI settings</b><small>${esc(AI.PROVIDERS[aiCfg.provider].name)} · ${esc(AI.modelOf(aiCfg))}</small></span><em>›</em></button>`
+      : `<p class="sub" style="margin-bottom:12px">Let an AI read your bank statement and fill Penny in for you. It runs on your own API key (Anthropic, OpenAI, or any OpenAI-compatible service), so nothing goes through anyone else.</p>
+      <button class="ghost" data-act="ai-settings">🔑 Set up with my API key</button>`}
+  </section>
   <section class="card"><h2>Settings</h2>
     <label class="set"><span><b>Currency</b></span><select id="cur" aria-label="Currency">${CURRENCIES.map((c) => `<option value="${c}" ${c === st.currency ? 'selected' : ''}>${c}${curNames ? ' · ' + esc(curNames.of(c)) : ''}</option>`).join('')}</select></label>
     <div class="set"><span><b>Look</b></span><div class="seg">${seg('auto', 'Auto')}${seg('light', 'Light')}${seg('dark', 'Dark')}</div></div>
@@ -315,7 +322,7 @@ function openSheet(tx) {
   sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${tx ? 'Edit' : 'Add'}"></div>`;
   drawSheet();
 }
-function closeSheet() { draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet() { imp?.ctrl?.abort(); imp = null; aiDraft = null; draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
 const draftAmount = () => Math.round((parseFloat(draft.amt) || 0) * 100) / 100;
 function amountHtml() {
   const [i, d] = (draft.amt || '0').split('.');
@@ -390,7 +397,7 @@ function ask({ title, body = '', input, ok = 'OK', cancel = 'Cancel', danger }) 
     const m = $('#modal');
     m.hidden = false;
     m.innerHTML = `<div class="panel modal" role="alertdialog" aria-modal="true"><h3>${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ''}
-      ${input ? `<input id="ask-in" inputmode="decimal" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" autocomplete="off">` : ''}
+      ${input ? `<input id="ask-in" inputmode="${input.mode || 'decimal'}" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" autocomplete="off">` : ''}
       <div class="two"><button class="btn alt" data-r="0">${esc(cancel)}</button><button class="btn ${danger ? 'danger' : ''}" data-r="1">${esc(ok)}</button></div></div>`;
     const inp = $('#ask-in');
     inp?.focus(); inp?.select();
@@ -556,20 +563,199 @@ const ACT = {
   },
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); },
 };
+/* ---------- AI statement import (optional, bring-your-own-key) ---------- */
+const AI = window.PennyAI;
+const HINTS = {
+  out: { food: 'restaurants, cafes, delivery', groceries: 'supermarkets, daily essentials', travel: 'cabs, fuel, metro, parking, tolls', home: 'rent, maintenance, furniture, repairs', bills: 'electricity, phone, internet, subscriptions, insurance, loan payments', shopping: 'clothes, electronics, online stores', fun: 'movies, games, events, hobbies', health: 'pharmacy, doctors, gym', learning: 'courses, books, school fees', gifts: 'gifts, donations', trips: 'flights, hotels, holidays', other: 'cash withdrawals, transfers, anything unclear' },
+  in: { salary: 'salary, wages', business: 'client payments, sales', gift: 'gifts received', pocket: 'allowance', invest: 'interest, dividends, investment returns', other: 'refunds, transfers in, anything unclear' },
+};
+let aiDraft = null, imp = null;
+const dayFirst = () => { if (S.settings.currency === 'INR') return true; const p = new Intl.DateTimeFormat().formatToParts(new Date()).map((x) => x.type); return p.indexOf('day') < p.indexOf('month'); };
+function sheetShell(title, body) {
+  const sh = $('#sheet');
+  draft = null;
+  sh.hidden = false;
+  sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div>
+    <div class="sheet-top"><button class="x" data-act="close" aria-label="Close">✕</button><b style="text-align:center;font-size:18px">${esc(title)}</b><span></span></div>
+    <div id="sheet-body" class="sheet-body">${body}</div></div>`;
+}
+function drawAiSettings() {
+  const c = aiDraft, p = AI.PROVIDERS[c.provider], saved = AI.loadCfg();
+  const seg = (id) => `<button class="${c.provider === id ? 'on' : ''}" data-act="ai-prov" data-v="${id}">${AI.PROVIDERS[id].name}</button>`;
+  const host = AI.hostOf(c);
+  sheetShell('AI import settings', `
+    <div class="seg wide-seg">${seg('anthropic')}${seg('openai')}${seg('custom')}</div>
+    <label class="field"><span>API key</span><input id="ai-key" type="password" value="${esc(c.key)}" placeholder="${esc(p.keyHint)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    ${c.provider === 'custom' ? `<label class="field"><span>Address <small>any OpenAI-compatible endpoint</small></span><input id="ai-base" type="url" value="${esc(c.base)}" placeholder="https://example.com/v1" autocomplete="off" autocapitalize="off" spellcheck="false"></label>` : ''}
+    <label class="field"><span>Model</span><input id="ai-model" list="ai-models" value="${esc(c.model)}" placeholder="${esc(p.model || 'Tap “Check key” to see the list')}" autocomplete="off" autocapitalize="off" spellcheck="false"><datalist id="ai-models"></datalist></label>
+    <p class="sub" id="ai-msg">🔒 The key is stored only on this device and sent only to ${esc(host || 'the address you enter')}. It is never included in backups.</p>
+    <div class="two"><button class="btn alt" data-act="ai-check">Check key</button><button class="btn" data-act="ai-save">Save</button></div>
+    ${saved.key || saved.base ? '<button class="link" style="justify-self:center;color:var(--out)" data-act="ai-remove">Remove key from this device</button>' : ''}`);
+}
+function aiMsg(text, bad) { const m = $('#ai-msg'); if (m) { m.textContent = text; m.style.color = bad ? 'var(--out)' : ''; } }
+async function aiCheck(btn) {
+  if (!AI.hostOf(aiDraft)) { aiMsg('Enter the address first, starting with https://', true); return; }
+  btn.disabled = true; aiMsg('Checking…');
+  try {
+    const models = await AI.listModels(aiDraft);
+    if ($('#ai-models')) $('#ai-models').innerHTML = models.map((m) => `<option value="${esc(m)}">`).join('');
+    aiMsg(models.length ? `✓ Key works. ${models.length} models available — pick one above.` : '✓ Connected, but no model list came back. Type the model name above.');
+  } catch (e) { aiMsg(e instanceof AI.AIError ? e.message : 'Something went wrong.', true); }
+  if (btn.isConnected) btn.disabled = false;
+}
+function aiSave() {
+  const c = { ...aiDraft, key: aiDraft.key.trim(), base: aiDraft.base.trim(), model: aiDraft.model.trim() };
+  if (c.provider !== 'custom') c.base = '';
+  if (!AI.hostOf(c)) { aiMsg('Enter the address first, starting with https://', true); return; }
+  if (!c.key && c.provider !== 'custom') { aiMsg('Paste your API key first.', true); return; }
+  if (!AI.modelOf(c)) { aiMsg('Choose a model. Tap “Check key” to see the list.', true); return; }
+  AI.saveCfg(c); closeSheet(); render(); toast('AI import is ready ✨');
+}
+
+function drawImport() {
+  const c = AI.loadCfg(), host = AI.hostOf(c), s = imp;
+  let body = '';
+  if (s.step === 'pick') {
+    body = `<div class="empty" style="padding:6px 0"><div style="font-size:44px">🧾</div><h3>Read a bank statement</h3>
+      <p>PDF, CSV, Excel, or a photo. Penny pulls out every transaction and lets you check them before anything is added.</p></div>
+      <button class="btn" data-act="imp-pick">Choose a file</button>
+      <p class="sub small">The file is opened on this device. Nothing is sent until you say so on the next step.</p>`;
+  } else if (s.step === 'busy') {
+    body = `<div class="empty"><div class="spin"></div><h3>${esc(s.msg)}</h3></div>`;
+  } else if (s.step === 'confirm') {
+    const t = s.content.kind === 'text', n = t ? s.content.chunks.length : s.content.images.length;
+    body = `<div class="filechip">📄 <b>${esc(s.file.name)}</b></div>
+      <div class="facts">
+        <div><span>📤</span><span>${t ? `The statement’s text will be sent to <b>${esc(host)}</b> in ${n} part${n > 1 ? 's' : ''}, using your key.` : `${n} page picture${n > 1 ? 's' : ''} will be sent to <b>${esc(host)}</b>, using your key.`}</span></div>
+        <div><span>${t ? '🙈' : '⚠️'}</span><span>${t ? 'Long numbers (account, card, reference) and email addresses are hidden first. Names, merchants and amounts are sent.' : 'Pictures are sent exactly as they are — Penny can’t hide account numbers inside an image.'}</span></div>
+        <div><span>🧠</span><span>Model: ${esc(AI.modelOf(c))}. Your provider charges your account for this.</span></div>
+      </div>
+      <div class="two"><button class="btn alt" data-act="close">Cancel</button><button class="btn" data-act="imp-go">Send and read</button></div>`;
+  } else if (s.step === 'work') {
+    body = `<div class="empty"><div class="spin"></div><h3>Reading part ${s.i + 1} of ${s.n}…</h3><p>This can take a minute. Keep Penny open.</p></div>
+      <div class="bar"><i style="width:${(s.i / s.n) * 100}%"></i></div>
+      <button class="btn alt" data-act="close">Cancel</button>`;
+  } else if (s.step === 'error') {
+    body = `<div class="empty"><div style="font-size:44px">😕</div><h3>That didn’t work</h3><p>${esc(s.msg)}</p></div>
+      <div class="two"><button class="btn alt" data-act="ai-settings">AI settings</button><button class="btn" data-act="import">Try again</button></div>`;
+  } else if (s.step === 'review') {
+    const on = s.items.filter((x) => x.on).length, dups = s.items.filter((x) => x.dup).length;
+    const warn = [];
+    if (s.currency && s.currency !== S.settings.currency) warn.push(`This statement looks like ${s.currency}, but Penny is set to ${S.settings.currency}. Amounts are added as they are, not converted.`);
+    if (s.incomplete) warn.push('The model’s reply was cut short, so some rows may be missing. Compare the count with your statement.');
+    if (s.dropped) warn.push(`${s.dropped} row${s.dropped > 1 ? 's' : ''} couldn’t be understood and ${s.dropped > 1 ? 'were' : 'was'} left out.`);
+    const opts = (it) => CATS[it.type].map((k) => `<option value="${k.id}" ${k.id === it.cat ? 'selected' : ''}>${k.e} ${k.n}</option>`).join('');
+    body = `<p class="sub" style="text-align:center">Found <b>${s.items.length}</b>${dups ? ` · <b>${dups}</b> already in Penny` : ''}. Untick anything you don’t want.</p>
+      ${warn.map((w) => `<p class="warn">⚠️ ${esc(w)}</p>`).join('')}
+      <div class="rv-list">${s.items.map((it, i) => `<div class="rv ${it.on ? '' : 'off'}" data-i="${i}">
+        <button class="ck" data-act="rv-toggle" data-i="${i}" role="checkbox" aria-checked="${it.on}" aria-label="Include">✓</button>
+        <div class="rv-main"><div class="row"><b>${esc(it.note || catOf(it).n)}</b><span class="amt num ${it.type}">${it.type === 'in' ? '+' : '−'}${money(it.amount)}</span></div>
+          <div class="row"><small>${dayLabel(it.date)}${it.dup ? ' · <em>already in Penny</em>' : ''}</small><select class="rv-cat" data-i="${i}" aria-label="Category">${opts(it)}</select></div></div>
+      </div>`).join('')}</div>
+      <button class="save ${on ? '' : 'wait'}" id="rv-add" data-act="imp-add">${on ? `Add ${on} entr${on === 1 ? 'y' : 'ies'} ✓` : 'Nothing selected'}</button>`;
+  }
+  if ($('#sheet-body') && !$('#sheet').hidden && $('#sheet .panel')?.dataset.kind === 'imp') $('#sheet-body').innerHTML = body;
+  else { sheetShell('Smart import', body); $('#sheet .panel').dataset.kind = 'imp'; }
+  $('#sheet .panel').classList.toggle('tall', s.step === 'review');
+}
+function openImport() {
+  if (!AI.ready(AI.loadCfg())) { ACT['ai-settings'](); return; }
+  imp?.ctrl?.abort();
+  imp = { step: 'pick' };
+  drawImport();
+}
+async function impFile(file, password) {
+  const s = imp = { step: 'busy', msg: 'Opening the file…', file };
+  drawImport();
+  try {
+    const content = await AI.readFile(file, password);
+    if (imp !== s) return;
+    Object.assign(s, { step: 'confirm', content }); drawImport();
+  } catch (e) {
+    if (imp !== s) return;
+    if (e.needPassword) {
+      const pw = await ask({ title: e.message, body: 'Banks often lock statements. The password is only used on this device to open the file.', input: { mode: 'text', placeholder: 'PDF password' }, ok: 'Open' });
+      if (imp !== s) return;
+      if (pw) return impFile(file, pw);
+      closeSheet(); return;
+    }
+    console.error(e);
+    Object.assign(s, { step: 'error', msg: e instanceof AI.AIError ? e.message : 'Penny couldn’t read that file.' }); drawImport();
+  }
+}
+function matchExisting(found) {
+  const pool = S.tx.map((t) => ({ t, used: false }));
+  const day = (d) => Math.round(parse(d).getTime() / 864e5);
+  return found.map((it) => {
+    const hit = pool.find((p) => !p.used && p.t.type === it.type && cents(p.t.amount) === cents(it.amount) && Math.abs(day(p.t.date) - day(it.date)) <= 2);
+    if (hit) hit.used = true;
+    return { ...it, dup: !!hit, on: !hit };
+  });
+}
+async function impGo() {
+  const s = imp, c = AI.loadCfg();
+  s.ctrl = new AbortController();
+  Object.assign(s, { step: 'work', i: 0, n: s.content.kind === 'text' ? s.content.chunks.length : s.content.images.length });
+  drawImport();
+  try {
+    const cats = { out: CATS.out.map((k) => ({ id: k.id, hint: HINTS.out[k.id] })), in: CATS.in.map((k) => ({ id: k.id, hint: HINTS.in[k.id] })) };
+    const r = await AI.extract(c, s.content, { cats, currency: S.settings.currency, dayFirst: dayFirst(), today: today(), signal: s.ctrl.signal, onProgress: (i, n) => { if (imp === s) { s.i = i; s.n = n; drawImport(); } } });
+    if (imp !== s) return;
+    if (!r.tx.length) { Object.assign(s, { step: 'error', msg: 'No transactions were found in that file. Is it a bank or card statement?' }); drawImport(); return; }
+    Object.assign(s, { step: 'review', items: matchExisting(r.tx.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))), currency: r.currency, incomplete: r.incomplete, dropped: r.dropped, content: null });
+    drawImport();
+  } catch (e) {
+    if (imp !== s || e.name === 'AbortError') return;
+    console.error(e);
+    Object.assign(s, { step: 'error', msg: e instanceof AI.AIError ? e.message : 'Something went wrong while reading the statement.' }); drawImport();
+  }
+}
+function impAdd() {
+  const picked = imp.items.filter((x) => x.on);
+  if (!picked.length) return;
+  const added = picked.map((x, i) => cleanTx({ type: x.type, amount: x.amount, cat: x.cat, note: x.note, date: x.date, ts: Date.now() + i })).filter(Boolean);
+  const ids = new Set(added.map((t) => t.id));
+  S.tx.push(...added); save();
+  closeSheet(); ui.view = 'activity'; render(); confetti();
+  toast(`Added ${added.length} entr${added.length === 1 ? 'y' : 'ies'} ✨`, () => { S.tx = S.tx.filter((t) => !ids.has(t.id)); save(); render(); });
+}
+Object.assign(ACT, {
+  'ai-settings': () => { imp?.ctrl?.abort(); imp = null; aiDraft = AI.loadCfg(); drawAiSettings(); },
+  'ai-prov': (el) => { if (aiDraft.provider === el.dataset.v) return; aiDraft = { provider: el.dataset.v, key: '', base: '', model: '' }; drawAiSettings(); },
+  'ai-check': aiCheck,
+  'ai-save': aiSave,
+  'ai-remove': () => { AI.clearCfg(); closeSheet(); render(); toast('Key removed from this device'); },
+  import: openImport,
+  'imp-pick': () => $('#stmt').click(),
+  'imp-go': impGo,
+  'imp-add': impAdd,
+  'rv-toggle': (el) => {
+    const it = imp.items[el.dataset.i]; it.on = !it.on;
+    el.setAttribute('aria-checked', it.on); el.closest('.rv').classList.toggle('off', !it.on);
+    const on = imp.items.filter((x) => x.on).length, b = $('#rv-add');
+    b.textContent = on ? `Add ${on} entr${on === 1 ? 'y' : 'ies'} ✓` : 'Nothing selected'; b.classList.toggle('wait', !on);
+  },
+});
+
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (el && !el.disabled) { ACT[el.dataset.act]?.(el); return; }
-  if (e.target.id === 'sheet') closeSheet();
+  if (e.target.id === 'sheet' && !['work', 'review'].includes(imp?.step)) closeSheet();
 });
 document.addEventListener('input', (e) => {
   const id = e.target.id;
   if (id === 'q') { ui.q = e.target.value; ui.limit = 80; $('#list').innerHTML = listHtml(); }
   else if (id === 'note' && draft) draft.note = e.target.value;
   else if (id === 'date' && draft) draft.date = e.target.value || today();
+  else if (aiDraft && id === 'ai-key') aiDraft.key = e.target.value;
+  else if (aiDraft && id === 'ai-base') aiDraft.base = e.target.value;
+  else if (aiDraft && id === 'ai-model') aiDraft.model = e.target.value;
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'cur') { S.settings.currency = e.target.value; save(); setupFmt(); render(); }
   else if (e.target.id === 'file' && e.target.files[0]) { restore(e.target.files[0]); e.target.value = ''; }
+  else if (e.target.id === 'stmt' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; if (imp) impFile(f); }
+  else if (e.target.classList.contains('rv-cat') && imp?.items) imp.items[e.target.dataset.i].cat = e.target.value;
 });
 document.addEventListener('keydown', (e) => {
   if (!$('#modal').hidden) return;

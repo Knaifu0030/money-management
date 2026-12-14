@@ -11,6 +11,8 @@ No account, no server: everything stays on the device.
 - **Insights** — six-month trend, category breakdown, savings rate, and Penny's observations.
 - **Export** — a proper PDF report or a formatted Excel workbook (month, year, or everything).
 - **Backup / restore** — one JSON file, for moving to a new phone.
+- **Smart import (optional)** — an AI reads a bank statement (PDF, CSV, Excel or photo) and proposes
+  entries to review. Off until you add your own API key.
 - Works offline, light and dark mode, 30 currencies.
 
 ## Run it
@@ -32,7 +34,24 @@ choose **Add to Home Screen** (iOS Safari: Share → Add to Home Screen).
 | `index.html`, `css/styles.css` | Shell and styles |
 | `js/app.js` | State, views, add/edit sheet, settings |
 | `js/export.js` | PDF and Excel reports (libraries load only when exporting) |
+| `js/ai.js` | Optional AI statement import: file reading, masking, provider calls |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA: offline cache, install metadata, icons |
-| `vendor/` | jsPDF, jsPDF-AutoTable, ExcelJS (bundled so exports work offline) |
+| `vendor/` | jsPDF, jsPDF-AutoTable, ExcelJS, PDF.js (bundled so everything but the AI call works offline) |
+
+## Smart import and your API key
+
+Penny has no server. With Smart import the browser talks directly to the provider you choose:
+Anthropic (`/v1/messages`), OpenAI, or any OpenAI-compatible `/chat/completions` endpoint that
+allows browser (CORS) requests.
+
+- The key is kept in this browser's storage under its own entry, sent only to that provider, and
+  never written into backups or exports. Anyone with access to the unlocked device and browser
+  could read it, so use a key with a spending limit.
+- Statements are opened on the device. For text-based files, runs of nine or more digits, card
+  numbers and email addresses are masked before sending; names, merchants and amounts are sent.
+  Photos and scanned PDFs are sent as images, unmasked.
+- Nothing is sent before the confirmation screen, and nothing is added before the review screen.
+  Entries that match one already in Penny (same amount and direction, within two days) are
+  unticked by default.
 
 When you change any file, bump `VERSION` in `sw.js` so installed copies pick up the update.
