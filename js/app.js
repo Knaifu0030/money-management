@@ -71,14 +71,56 @@ function normalize(raw) {
   st.budget = Math.max(0, Number(st.budget) || 0);
   return { tx: raw.tx.map(cleanTx).filter(Boolean), settings: st };
 }
+/* Data format version. When the shape of stored data changes, bump DATA_V and add a step to migrate()
+   so data written by any older version of the app is upgraded instead of dropped. */
+const DATA_V = 1;
+function migrate(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  // const v = Number(raw.v) || 1;
+  // if (v < 2) { ...change raw in place...; raw.v = 2; }
+  return raw;
+}
+let rescue = null; // stored data this version couldn't fully read; kept as a restore point, never discarded
 function load() {
-  try { const s = normalize(JSON.parse(localStorage.getItem(KEY))); if (s) return s; } catch {}
+  const text = localStorage.getItem(KEY);
+  if (!text) return { tx: [], settings: defaults() };
+  try {
+    const raw = migrate(JSON.parse(text)), s = normalize(raw);
+    if (s) { if (s.tx.length !== raw.tx.length) rescue = text; return s; }
+  } catch {}
+  rescue = text;
   return { tx: [], settings: defaults() };
 }
 let S = load();
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(S)); }
+  try { localStorage.setItem(KEY, JSON.stringify({ v: DATA_V, ...S })); }
   catch { toast('Storage is full — export a backup'); }
+}
+
+/* ---------- restore points: automatic safety copies, kept in IndexedDB apart from the live data ---------- */
+const SNAP_KEEP = 10;
+const snapDB = () => new Promise((res, rej) => {
+  const r = indexedDB.open('penny', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('snaps', { keyPath: 'id' });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function snapRun(mode, fn) {
+  const db = await snapDB();
+  return new Promise((res, rej) => { const t = db.transaction('snaps', mode), q = fn(t.objectStore('snaps')); t.oncomplete = () => { db.close(); res(q?.result); }; t.onerror = t.onabort = () => { db.close(); rej(t.error); }; });
+}
+const snapList = async () => { try { return (await snapRun('readonly', (st) => st.getAll())).sort((a, b) => b.id - a.id); } catch { return []; } };
+async function snapshot(why, extra) {
+  try {
+    if (!extra && !S.tx.length) return;
+    await snapRun('readwrite', (st) => st.put({ id: Date.now(), why, count: S.tx.length, data: extra ? null : JSON.parse(JSON.stringify(S)), ...extra }));
+    const all = await snapList(), old = all.filter((x) => !x.raw).slice(SNAP_KEEP);
+    if (old.length) await snapRun('readwrite', (st) => { old.forEach((x) => st.delete(x.id)); });
+  } catch {}
+}
+async function startupSafety() {
+  if (rescue) { await snapshot('Unreadable data kept safe', { raw: rescue, count: 0 }); toast('Some saved data couldn’t be read. A copy is kept in More → Restore points.'); }
+  const last = (await snapList()).find((x) => x.data);
+  if (!last || iso(new Date(last.id)) !== today()) await snapshot('Automatic');
 }
 const ui = { view: 'home', month: today().slice(0, 7), q: '', filter: 'all', limit: 80, tip: 0, shown: null };
 
@@ -197,6 +239,7 @@ function vHome() {
   </section>
   ${S.tx.length ? `<button class="card says" data-act="tip" aria-label="Another insight"><img src="icons/icon.svg" alt=""><span><p>${esc(tp[ui.tip % tp.length])}</p>${tp.length > 1 ? '<small>Tap for another</small>' : ''}</span></button>` : ''}
   ${S.tx.length ? `<section class="card">${budget}</section>` : ''}
+  ${S.tx.length >= 20 && (!S.settings.lastBackup || parse(today()) - parse(S.settings.lastBackup) > 30 * 864e5) ? `<section class="card wide"><div class="row" style="align-items:center"><span><b>🛟 ${S.settings.lastBackup ? 'It’s been a while since your last backup' : 'You haven’t made a backup yet'}</b><br><span class="sub">One file, so a lost phone isn’t lost money notes.</span></span><button class="btn" data-act="backup">Export</button></div></section>` : ''}
   ${st.out ? `<section class="card"><h2>Where it went</h2>${donut(st)}</section>` : ''}
   <section class="card ${st.out ? '' : 'wide'}">${recent.length ? `<h2>Latest <button class="link" data-act="go" data-view="activity">See all</button></h2><div class="list">${recent.map((t) => txRow(t, true)).join('')}</div>`
     : `<div class="empty"><img src="icons/icon.svg" alt=""><h3>${S.tx.length ? 'Nothing this month' : 'Hi, I’m Penny!'}</h3><p>${S.tx.length ? 'Tap + to add something.' : 'Tap the big + whenever money comes in or goes out. That’s the whole app.'}</p>
@@ -282,8 +325,9 @@ function vMore() {
     <button class="set" data-act="budget"><span><b>Monthly limit</b><small>A gentle nudge, not a rule</small></span><em class="num">${st.budget ? money(st.budget) : 'Off'} ›</em></button>
   </section>
   <section class="card"><h2>Your data</h2>
-    <button class="set" data-act="backup"><span><b>Save a backup</b><small>One file with everything in it</small></span><em>›</em></button>
-    <button class="set" data-act="restore"><span><b>Restore a backup</b><small>Replaces what’s here</small></span><em>›</em></button>
+    <button class="set" data-act="backup"><span><b>Export a backup</b><small>${st.lastBackup ? 'Last exported ' + ago(st.lastBackup) : 'One file with everything in it · never exported'}</small></span><em>›</em></button>
+    <button class="set" data-act="restore"><span><b>Import a backup</b><small>Add what’s missing, or replace</small></span><em>›</em></button>
+    <button class="set" data-act="snaps"><span><b>Restore points</b><small>Automatic safety copies on this device</small></span><em>›</em></button>
     <button class="set" data-act="wipe"><span><b style="color:var(--out)">Erase everything</b><small>${S.tx.length} entr${S.tx.length === 1 ? 'y' : 'ies'} on this device</small></span><em>›</em></button>
   </section>
   <p class="foot">No account. No cloud. Your money stays on this device. 🔒</p>
@@ -322,7 +366,7 @@ function openSheet(tx) {
   sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${tx ? 'Edit' : 'Add'}"></div>`;
   drawSheet();
 }
-function closeSheet() { imp?.ctrl?.abort(); imp = null; aiDraft = null; draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet() { pending = null; imp?.ctrl?.abort(); imp = null; aiDraft = null; draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
 const draftAmount = () => Math.round((parseFloat(draft.amt) || 0) * 100) / 100;
 function amountHtml() {
   const [i, d] = (draft.amt || '0').split('.');
@@ -411,14 +455,14 @@ function ask({ title, body = '', input, ok = 'OK', cancel = 'Cancel', danger }) 
   });
 }
 let toastT;
-function toast(msg, undo) {
+function toast(msg, undo, label = 'Undo') {
   const t = $('#toast');
   clearTimeout(toastT);
   t.hidden = true; void t.offsetWidth;
-  t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  t.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button>${esc(label)}</button>` : ''}`;
   t.hidden = false;
   if (undo) $('button', t).onclick = () => { undo(); t.hidden = true; };
-  toastT = setTimeout(() => { t.hidden = true; }, undo ? 5000 : 2200);
+  toastT = setTimeout(() => { t.hidden = true; }, undo ? 6000 : Math.max(2200, msg.length * 60));
 }
 function confetti() {
   if (reduced) return;
@@ -516,15 +560,38 @@ async function doExport(kind, btn) {
     toast('Couldn’t make the report. Try again?');
   }
 }
+let pending = null; // backup file waiting for the user to choose merge or replace
+const ago = (d) => { const n = Math.round((parse(today()) - parse(d)) / 864e5); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`; };
+const sig = (t) => [t.date, t.type, cents(t.amount), t.cat, t.note].join('|');
+function mergeCount(data) {
+  const ids = new Set(S.tx.map((t) => t.id)), sigs = new Set(S.tx.map(sig));
+  return data.tx.filter((t) => !ids.has(t.id) && !sigs.has(sig(t)));
+}
+function adopt(data, msg) { S = data; save(); setupFmt(); applyTheme(); ui.shown = null; closeSheet(); render(); toast(msg); }
 function restore(file) {
   const fr = new FileReader();
-  fr.onload = async () => {
-    let data; try { data = normalize(JSON.parse(fr.result)); } catch {}
+  fr.onload = () => {
+    let raw, data; try { raw = JSON.parse(fr.result); data = normalize(migrate(raw)); } catch {}
     if (!data) { toast('That doesn’t look like a Penny backup'); return; }
-    if (!(await ask({ title: 'Restore this backup?', body: `It has ${data.tx.length} entries and will replace the ${S.tx.length} on this device.`, ok: 'Restore' }))) return;
-    S = data; save(); setupFmt(); applyTheme(); ui.shown = null; render(); toast('Backup restored ✓');
+    if (!S.tx.length) { adopt(data, `Backup restored ✓ ${data.tx.length} entries`); return; }
+    pending = data;
+    const fresh = mergeCount(data).length, when = raw.exported ? new Date(raw.exported).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    sheetShell('Restore a backup', `
+      <div class="filechip">📦 <b>${data.tx.length} entries</b>${when ? ` · saved ${esc(when)}` : ''}</div>
+      ${Number(raw.v) > DATA_V ? '<p class="warn">⚠️ This backup was made by a newer version of Penny. Some details may not carry over.</p>' : ''}
+      <button class="big-btn" data-act="restore-merge" ${fresh ? '' : 'disabled'}><span>➕</span>Add what’s missing<small>${fresh ? `Adds ${fresh} entr${fresh === 1 ? 'y' : 'ies'} you don’t have. Keeps all ${S.tx.length} here.` : 'Everything in this backup is already here.'}</small></button>
+      <button class="big-btn" data-act="restore-replace"><span>♻️</span>Replace everything<small>Swaps the ${S.tx.length} entries here for the ${data.tx.length} in the backup.</small></button>
+      <p class="sub small">Either way, Penny keeps a restore point first, so you can go back.</p>`);
   };
   fr.readAsText(file);
+}
+async function drawSnaps() {
+  const list = await snapList();
+  const fmt = (id) => new Date(id).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  sheetShell('Restore points', `
+    <p class="sub small">Penny quietly keeps a copy each day you use it, and before anything risky. They stay on this device.</p>
+    ${list.length ? `<div class="rv-list">${list.map((x) => `<button class="set" data-act="${x.raw ? 'snap-raw' : 'snap-use'}" data-id="${x.id}"><span><b>${esc(fmt(x.id))}</b><small>${esc(x.why)}${x.raw ? '' : ` · ${x.count} entr${x.count === 1 ? 'y' : 'ies'}`}</small></span><em>${x.raw ? 'Save file ›' : 'Go back ›'}</em></button>`).join('')}</div>`
+      : '<div class="empty"><h3>None yet</h3><p>They appear once you’ve added something.</p></div>'}`);
 }
 
 /* ---------- events ---------- */
@@ -554,12 +621,27 @@ const ACT = {
   export: (el) => exportSheet(el.dataset.kind),
   range: (el) => document.querySelectorAll('#ranges .chip').forEach((b) => b.classList.toggle('on', b === el)),
   'do-export': (el) => doExport(el.dataset.kind, el),
-  backup: () => deliver(new Blob([JSON.stringify({ app: 'penny', v: 1, exported: new Date().toISOString(), ...S }, null, 1)], { type: 'application/json' }), `Penny-backup-${today()}.json`),
+  backup: async () => {
+    if (!S.tx.length) { toast('Nothing to back up yet'); return; }
+    await deliver(new Blob([JSON.stringify({ app: 'penny', v: DATA_V, exported: new Date().toISOString(), ...S }, null, 1)], { type: 'application/json' }), `Penny-backup-${today()}.json`);
+    S.settings.lastBackup = today(); save(); render();
+  },
+  'restore-merge': async () => { const add = mergeCount(pending); await snapshot('Before adding from a backup'); S.tx.push(...add); pending = null; adopt(S, `Added ${add.length} entr${add.length === 1 ? 'y' : 'ies'} ✓`); },
+  'restore-replace': async () => { await snapshot('Before replacing with a backup'); const d = pending; pending = null; adopt(d, `Backup restored ✓ ${d.tx.length} entries`); },
+  snaps: drawSnaps,
+  'snap-use': async (el) => {
+    const x = (await snapList()).find((y) => y.id === Number(el.dataset.id)), data = x && normalize(migrate(x.data));
+    if (!data) { toast('That restore point couldn’t be opened'); return; }
+    if (!(await ask({ title: 'Go back to this point?', body: `Penny will show the ${data.tx.length} entries from then. What’s here now (${S.tx.length}) is kept as a new restore point.`, ok: 'Go back' }))) return;
+    await snapshot('Before going back'); adopt(data, 'Restored ✓');
+  },
+  'snap-raw': async (el) => { const x = (await snapList()).find((y) => y.id === Number(el.dataset.id)); if (x) deliver(new Blob([x.raw], { type: 'application/json' }), `Penny-rescued-${iso(new Date(x.id))}.json`); },
   restore: () => $('#file').click(),
   wipe: async () => {
     if (!S.tx.length) { toast('Already empty'); return; }
-    if (!(await ask({ title: 'Erase everything?', body: `All ${S.tx.length} entries will be removed from this device. This can’t be undone.`, ok: 'Erase', danger: true }))) return;
-    S.tx = []; S.settings.budget = 0; save(); ui.shown = null; render(); toast('All clear');
+    if (!(await ask({ title: 'Erase everything?', body: `All ${S.tx.length} entries and every restore point will be removed from this device. Export a backup first if you might want them back.`, ok: 'Erase', danger: true }))) return;
+    S.tx = []; S.settings.budget = 0; delete S.settings.lastBackup; save(); ui.shown = null; render(); toast('All clear');
+    try { await snapRun('readwrite', (st) => st.clear()); } catch {}
   },
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); },
 };
@@ -784,5 +866,11 @@ render();
 if (new URLSearchParams(location.search).has('add')) openSheet();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  let controlled = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (controlled) toast('Penny was updated. Your data is untouched.', () => location.reload(), 'Reload');
+    controlled = true;
+  });
 }
+startupSafety();
 })();

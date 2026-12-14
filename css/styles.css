@@ -257,7 +257,7 @@ h1, h2, h3, p { margin: 0; }
 .toast {
   position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--sab) + 34px);
   background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 99px; font-weight: 650; font-size: 14px;
-  display: flex; gap: 14px; align-items: center; box-shadow: var(--shadow); animation: pop .22s; white-space: nowrap; max-width: calc(100vw - 24px);
+  display: flex; gap: 14px; align-items: center; box-shadow: var(--shadow); animation: pop .22s; width: max-content; max-width: min(calc(100vw - 24px), 420px); border-radius: 22px;
 }
 .toast button { color: var(--gold); font-weight: 800; }
 .fx { position: fixed; inset: 0; pointer-events: none; z-index: 80; overflow: hidden; }

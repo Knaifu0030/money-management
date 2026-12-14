@@ -10,7 +10,9 @@ No account, no server: everything stays on the device.
 - **Activity** — every entry, searchable, tap to edit or delete (with undo).
 - **Insights** — six-month trend, category breakdown, savings rate, and Penny's observations.
 - **Export** — a proper PDF report or a formatted Excel workbook (month, year, or everything).
-- **Backup / restore** — one JSON file, for moving to a new phone.
+- **Backup export / import** — one JSON file. Importing can add only what is missing or replace everything.
+- **Restore points** — automatic safety copies (one per day of use, plus one before any import or
+  rollback), kept on the device in IndexedDB, separate from the live data.
 - **Smart import (optional)** — an AI reads a bank statement (PDF, CSV, Excel or photo) and proposes
   entries to review. Off until you add your own API key.
 - Works offline, light and dark mode, 30 currencies.
@@ -53,5 +55,17 @@ allows browser (CORS) requests.
 - Nothing is sent before the confirmation screen, and nothing is added before the review screen.
   Entries that match one already in Penny (same amount and direction, within two days) are
   unticked by default.
+
+## Updating safely
+
+App updates replace code only; data lives in the browser's storage and is not touched by a deploy.
+Three things keep it that way:
+
+- Stored data carries a format version (`DATA_V` in `js/app.js`). If the data shape ever changes,
+  bump it and add a step to `migrate()` so older data is upgraded on load. Keep the storage key
+  (`penny.v1`) and the hosting address the same — a new address is a new, empty storage area.
+- Data the app cannot fully read is never overwritten silently: the original is saved as a
+  restore point that can be downloaded.
+- Installed copies show "Penny was updated" with a Reload button when a new version takes over.
 
 When you change any file, bump `VERSION` in `sw.js` so installed copies pick up the update.
