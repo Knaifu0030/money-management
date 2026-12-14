@@ -1,9 +1,10 @@
 /* Penny service worker — makes the app work offline. Bump VERSION when files change. */
-const VERSION = 'penny-v4';
+const VERSION = 'penny-v5';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/app.js', 'js/export.js', 'js/ai.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
   'vendor/jspdf.umd.min.js', 'vendor/jspdf.plugin.autotable.min.js', 'vendor/exceljs.min.js', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs',
+  'vendor/fonts/outfit-latin-wght-normal.woff2', 'vendor/fonts/outfit-latin-ext-wght-normal.woff2',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -230,6 +230,23 @@ function donut(st) {
     <text x="21" y="21.2">${esc(short(st.out))}</text><text class="s" x="21" y="25.6">spent</text></svg>
     <div class="legend">${legend}</div></div>`;
 }
+function dayLine(mk, list) {
+  const n = daysIn(mk), last = mk === today().slice(0, 7) ? new Date().getDate() : n, per = Array(n + 1).fill(0);
+  for (const t of list) if (t.type === 'out') per[Math.min(Number(t.date.slice(8)), last)] += cents(t.amount);
+  let run = 0; const pts = [];
+  for (let d = 1; d <= last; d++) { run += per[d]; pts.push(run / 100); }
+  if (!run) return '';
+  const W = 300, H = 100, top = 34, X = (i) => (n > 1 ? (i / (n - 1)) * W : 0), Y = (v) => H - 4 - (v / pts[pts.length - 1]) * (H - 4 - top);
+  let d = `M${X(0)} ${Y(pts[0])}`;
+  for (let i = 1; i < pts.length; i++) { const mx = (X(i - 1) + X(i)) / 2; d += ` C${mx} ${Y(pts[i - 1])} ${mx} ${Y(pts[i])} ${X(i)} ${Y(pts[i])}`; }
+  const ex = X(pts.length - 1), ey = Y(pts[pts.length - 1]), lx = (ex / W) * 100;
+  return `<section class="card"><h2>Day by day <span class="sub">spending adds up</span></h2>
+    <div class="dl"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Spending so far this month, day by day">
+      <defs><linearGradient id="dlg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--coral)" stop-opacity=".3"/><stop offset="1" stop-color="var(--coral)" stop-opacity="0"/></linearGradient></defs>
+      <line x1="0" y1="${H - 4}" x2="${W}" y2="${H - 4}"/><path class="a" d="${d} L${ex} ${H - 4} L0 ${H - 4} Z"/><path class="l" d="${d}"/></svg>
+      <i class="dot" style="left:${lx}%;top:${(ey / H) * 100}%"></i><b class="tip num" style="left:${Math.min(86, Math.max(14, lx))}%;top:${(ey / H) * 100}%">${esc(short(run / 100))}</b></div>
+    <div class="dl-x"><span>1</span><span>${Math.round(n / 2)}</span><span>${n}</span></div></section>`;
+}
 function tips(mk, st, list) {
   const out = [];
   if (!list.length) return ['Tap the big + to add your first one. I’ll do the maths. 🪙'];
@@ -260,7 +277,7 @@ function vHome() {
   const len = money(all.net).length;
   const tp = tips(ui.month, st, list);
   const b = S.settings.budget;
-  let budget = `<button class="ghost" data-act="budget">🎯 Set a monthly spending limit</button>`;
+  let budget = `<button class="ghost lav" data-act="budget">🎯 Set a monthly spending limit</button>`;
   if (b > 0) {
     const pct = Math.min(100, (st.out / b) * 100), left = Math.round((b - st.out) * 100) / 100;
     const isNow = ui.month === today().slice(0, 7), daysLeft = daysIn(ui.month) - new Date().getDate() + 1;
@@ -270,15 +287,15 @@ function vHome() {
       <p class="sub">${left < 0 ? 'Over the limit. It happens. 🫣' : isNow ? `That’s about ${money(Math.floor(left / daysLeft))} a day for ${daysLeft} more day${daysLeft > 1 ? 's' : ''}.` : 'Stayed under the limit. 👏'}</p>`;
   }
   const recent = sorted(list).slice(0, 6);
-  return `<header class="head"><div><p class="hello">${hello}</p><h1>Your money</h1></div>${monthSwitch()}</header>
+  return `<header class="head"><div class="who"><img src="icons/icon.svg" alt=""><div><p class="hello">${hello}</p><h1>Your money</h1></div></div>${monthSwitch()}</header>
   <section class="card hero"><span class="mood">${mood(st)}</span>
     <p class="lbl">You have</p><p class="big num ${len > 16 ? 'xlong' : len > 11 ? 'long' : ''}" id="bal" data-v="${all.net}">${money(ui.shown ?? all.net)}</p>
-    ${jarLine(all.net)}<div class="pills"><div class="pill"><small>↓ Came in</small><b class="num">${short(st.inc)}</b></div><div class="pill"><small>↑ Went out</small><b class="num">${short(st.out)}</b></div></div>
+    ${jarLine(all.net)}<div class="pills"><div class="pill"><i class="in">↓</i><span><small>Came in</small><b class="num">${short(st.inc)}</b></span></div><div class="pill"><i class="out">↑</i><span><small>Went out</small><b class="num">${short(st.out)}</b></span></div></div>
   </section>
   ${homeExtras(st)}
-  ${S.tx.length ? `<button class="card says" data-act="tip" aria-label="Another insight"><img src="icons/icon.svg" alt=""><span><p>${esc(tp[ui.tip % tp.length])}</p>${tp.length > 1 ? '<small>Tap for another</small>' : ''}</span></button>` : ''}
-  ${S.tx.length ? `<section class="card">${budget}</section>` : ''}
-  ${S.tx.length >= 20 && (!S.settings.lastBackup || parse(today()) - parse(S.settings.lastBackup) > 30 * 864e5) ? `<section class="card wide"><div class="row" style="align-items:center"><span><b>🛟 ${S.settings.lastBackup ? 'It’s been a while since your last backup' : 'You haven’t made a backup yet'}</b><br><span class="sub">One file, so a lost phone isn’t lost money notes.</span></span><button class="btn" data-act="backup">Export</button></div></section>` : ''}
+  ${S.tx.length ? `<button class="card says sun" data-act="tip" aria-label="Another insight"><img src="icons/icon.svg" alt=""><span><p>${esc(tp[ui.tip % tp.length])}</p>${tp.length > 1 ? '<small>Tap for another</small>' : ''}</span></button>` : ''}
+  ${S.tx.length ? (b > 0 ? `<section class="card lav">${budget}</section>` : budget) : ''}
+  ${S.tx.length >= 20 && (!S.settings.lastBackup || parse(today()) - parse(S.settings.lastBackup) > 30 * 864e5) ? `<section class="card wide rose"><div class="row" style="align-items:center"><span><b>🛟 ${S.settings.lastBackup ? 'It’s been a while since your last backup' : 'You haven’t made a backup yet'}</b><br><span class="sub">One file, so a lost phone isn’t lost money notes.</span></span><button class="btn" data-act="backup">Export</button></div></section>` : ''}
   ${st.out ? `<section class="card"><h2>Where it went</h2>${donut(st)}</section>` : ''}
   <section class="card ${st.out ? '' : 'wide'}">${recent.length ? `<h2>Latest <button class="link" data-act="go" data-view="activity">See all</button></h2><div class="list">${recent.map((t) => txRow(t, true)).join('')}</div>`
     : `<div class="empty"><img src="icons/icon.svg" alt=""><h3>${S.tx.length ? 'Nothing this month' : 'Hi, I’m Penny!'}</h3><p>${S.tx.length ? 'Tap + to add something.' : 'Tap the big + whenever money comes in or goes out. That’s the whole app.'}</p>
@@ -316,7 +333,7 @@ function vInsights() {
   const ms = months.map((m) => ({ m, ...stats(inMonth(m)) }));
   const max = Math.max(1, ...ms.flatMap((x) => [x.inc, x.out]));
   const bars = ms.map((x) => `<div class="col ${x.m === ui.month ? 'cur' : ''}" title="${monthName(x.m)}: in ${money(x.inc)}, out ${money(x.out)}">
-    <div class="pair"><i style="height:${(x.inc / max) * 100}%;background:var(--in)"></i><i style="height:${(x.out / max) * 100}%;background:var(--out)"></i></div>
+    <div class="pair"><u><i class="${x.inc ? '' : 'nil'}" style="height:${(x.inc / max) * 100}%;background:var(--accent)"></i></u><u><i class="${x.out ? '' : 'nil'}" style="height:${(x.out / max) * 100}%;background:var(--coral)"></i></u></div>
     <span>${monthName(x.m, { month: 'short' })}</span></div>`).join('');
   const rate = st.inc ? Math.round((st.net / st.inc) * 100) : 0;
   const cats = st.cats.map((x) => `<div class="cat-row"><span class="ico" style="--c:${x.cat.c}">${x.cat.e}</span><div>
@@ -325,14 +342,15 @@ function vInsights() {
   const tp = tips(ui.month, st, list);
   return `<header class="head"><h1>Insights</h1>${monthSwitch()}</header>
   <div class="tiles wide">
-    <div class="card tile"><small>↓ Came in</small><b class="num" style="color:var(--in)">${short(st.inc)}</b></div>
-    <div class="card tile"><small>↑ Went out</small><b class="num">${short(st.out)}</b></div>
-    <div class="card tile"><small>${st.net >= 0 ? 'Kept' : 'Overspent'}</small><b class="num" ${st.net < 0 ? 'style="color:var(--out)"' : ''}>${short(Math.abs(st.net))}</b></div>
-    <div class="card tile"><small>Savings rate</small><b class="num">${st.inc ? rate + '%' : '—'}</b></div>
+    <div class="tile mint"><i>↓</i><span><small>Came in</small><b class="num">${short(st.inc)}</b></span></div>
+    <div class="tile rose"><i>↑</i><span><small>Went out</small><b class="num">${short(st.out)}</b></span></div>
+    <div class="tile sun"><i>${st.net >= 0 ? '🏦' : '🫣'}</i><span><small>${st.net >= 0 ? 'Kept' : 'Overspent'}</small><b class="num">${short(Math.abs(st.net))}</b></span></div>
+    <div class="tile lav"><i>🌱</i><span><small>Savings rate</small><b class="num">${st.inc ? rate + '%' : '—'}</b></span></div>
   </div>
-  <section class="card"><h2>Last 6 months <span class="key"><span><i style="background:var(--in)"></i>In</span><span><i style="background:var(--out)"></i>Out</span></span></h2><div class="bars">${bars}</div></section>
-  <section class="card"><h2>Penny noticed</h2><div class="facts">${tp.map((t) => `<div><span>•</span><span>${esc(t)}</span></div>`).join('')}</div></section>
-  <section class="card wide"><h2>Where it went</h2>${cats || '<p class="sub">No spending this month. Suspiciously disciplined. 🧐</p>'}</section>
+  <section class="card"><h2>Last 6 months <span class="key"><span><i style="background:var(--accent)"></i>In</span><span><i style="background:var(--coral)"></i>Out</span></span></h2><div class="bars">${bars}</div></section>
+  ${dayLine(ui.month, list)}
+  <section class="card sun"><h2>Penny noticed</h2><div class="facts">${tp.map((t) => `<div><span>•</span><span>${esc(t)}</span></div>`).join('')}</div></section>
+  <section class="card"><h2>Where it went</h2>${cats || '<p class="sub">No spending this month. Suspiciously disciplined. 🧐</p>'}</section>
   <div class="two wide"><button class="ghost" data-act="wrap">🎁 Your ${ui.month.slice(0, 4)} in review</button><button class="ghost" data-act="export">📄 Export a report</button></div>`;
 }
 
@@ -346,13 +364,13 @@ function vMore() {
   return `<header class="head"><h1>More</h1></header>
   <section class="card"><h2>Take it with you</h2>
     <div class="two">
-      <button class="big-btn" data-act="export" data-kind="pdf"><span>📄</span>PDF report<small>Pretty, printable</small></button>
-      <button class="big-btn" data-act="export" data-kind="xlsx"><span>📊</span>Excel sheet<small>Every number</small></button>
+      <button class="big-btn rose" data-act="export" data-kind="pdf"><span>📄</span>PDF report<small>Pretty, printable</small></button>
+      <button class="big-btn mint" data-act="export" data-kind="xlsx"><span>📊</span>Excel sheet<small>Every number</small></button>
     </div></section>
   ${standalone ? '' : `<section class="card"><h2>Put Penny on your home screen</h2>
     ${installEvt ? '<button class="btn" style="width:100%" data-act="install">Install app</button>'
       : `<p class="sub">${ios ? 'In Safari, tap <b>Share</b> <span aria-hidden="true">⬆️</span> then <b>Add to Home Screen</b>.' : 'Open your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.'} It works offline, like a real app.</p>`}</section>`}
-  <section class="card"><h2>Smart import <span class="tag">Optional</span></h2>
+  <section class="card lav"><h2>Smart import <span class="tag">Optional</span></h2>
     ${aiOn ? `<button class="btn" style="width:100%" data-act="import">✨ Read a bank statement</button>
       <button class="set" style="margin-top:6px" data-act="ai-settings"><span><b>AI settings</b><small>${esc(AI.PROVIDERS[aiCfg.provider].name)} · ${esc(AI.modelOf(aiCfg))}</small></span><em>›</em></button>`
       : `<p class="sub" style="margin-bottom:12px">Let an AI read your bank statement and fill Penny in for you. It runs on your own API key (Anthropic, OpenAI, or any OpenAI-compatible service), so nothing goes through anyone else.</p>
@@ -539,7 +557,7 @@ function applyTheme() {
   const t = S.settings.theme;
   if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.dataset.theme = t;
   const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').content = dark ? '#0E0F11' : '#F6F5F1';
+  $('meta[name=theme-color]').content = dark ? '#16131B' : '#F5E6F3';
 }
 async function setBudget() {
   const v = await ask({ title: 'Monthly spending limit', body: 'How much would you like to spend in a month, at most? Leave empty to turn it off.', input: { value: S.settings.budget || '', placeholder: sym + ' 0' }, ok: 'Set' });
@@ -1106,11 +1124,12 @@ function drawWrap() {
 }
 async function wrapShare() {
   const d = wrapData(ui.month.slice(0, 4)), W = 1080, H = 1350;
+  try { await document.fonts.load('800 92px Outfit'); } catch {}
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, '#16BE94'); g.addColorStop(1, '#087A63'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-  x.fillStyle = 'rgba(255,255,255,.08)'; x.beginPath(); x.arc(W - 80, 120, 340, 0, 7); x.fill(); x.beginPath(); x.arc(60, H - 40, 260, 0, 7); x.fill();
-  const font = (px, w = 800) => { x.font = `${w} ${px}px ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; };
+  g.addColorStop(0, '#2F917D'); g.addColorStop(1, '#21705F'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  x.fillStyle = '#EE5C7B'; x.beginPath(); x.arc(W - 60, 100, 330, 0, 7); x.fill(); x.fillStyle = '#F7B93E'; x.beginPath(); x.arc(40, H + 40, 250, 0, 7); x.fill();
+  const font = (px, w = 800) => { x.font = `${w} ${px}px Outfit, ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; };
   x.fillStyle = '#fff'; x.textBaseline = 'top';
   font(150); x.fillText('🪙', 80, 90);
   font(92); x.fillText(`My ${d.y}`, 80, 300);
@@ -1119,10 +1138,10 @@ async function wrapShare() {
   const rows = [d.rate === null ? null : [d.rate >= 0 ? '🏦' : '🫣', d.rate >= 0 ? `Kept ${d.rate}% of what came in` : 'Spent more than came in'], top ? [top.cat.e, `${top.cat.n} took ${Math.round((top.total / d.st.out) * 100)}% of spending`] : null, ['🧘', `${d.noSpend} no-spend days`], d.best ? ['🏆', `Best month: ${monthName(d.best.m, { month: 'long' })}`] : null, ['📝', `${d.list.length} entr${plural(d.list.length)} logged`]].filter(Boolean);
   rows.forEach(([e, t], i) => {
     const y = 540 + i * 132;
-    x.fillStyle = 'rgba(255,255,255,.16)'; x.beginPath(); x.roundRect(80, y, W - 160, 108, 32); x.fill();
-    x.fillStyle = '#fff'; font(52); x.fillText(e, 112, y + 24); font(46, 700); x.fillText(t, 200, y + 28, W - 320);
+    x.fillStyle = '#FFFCF6'; x.beginPath(); x.roundRect(80, y, W - 160, 108, 54); x.fill();
+    x.fillStyle = '#211B27'; font(52); x.fillText(e, 112, y + 24); font(46, 700); x.fillText(t, 200, y + 28, W - 320);
   });
-  font(40, 600); x.globalAlpha = 0.9; x.fillText(d.verdict, 80, H - 120, W - 160);
+  x.fillStyle = '#fff'; font(40, 600); x.fillText(d.verdict, 80, H - 120, W - 160);
   const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
   deliver(blob, `Penny-${d.y}.jpg`);
 }

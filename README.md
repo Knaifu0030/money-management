@@ -46,7 +46,7 @@ choose **Add to Home Screen** (iOS Safari: Share → Add to Home Screen).
 | `js/export.js` | PDF and Excel reports (libraries load only when exporting) |
 | `js/ai.js` | Optional AI statement import: file reading, masking, provider calls |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA: offline cache, install metadata, icons |
-| `vendor/` | jsPDF, jsPDF-AutoTable, ExcelJS, PDF.js (bundled so everything but the AI call works offline) |
+| `vendor/` | jsPDF, jsPDF-AutoTable, ExcelJS, PDF.js and the Outfit font (bundled so everything but the AI call works offline) |
 
 ## About the app lock
 
