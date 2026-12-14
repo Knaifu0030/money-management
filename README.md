@@ -13,6 +13,14 @@ No account, no server: everything stays on the device.
 - **Backup export / import** — one JSON file. Importing can add only what is missing or replace everything.
 - **Restore points** — automatic safety copies (one per day of use, plus one before any import or
   rollback), kept on the device in IndexedDB, separate from the live data.
+- **Repeating entries** — tap 🔁 when adding rent, salary or a subscription and it adds itself
+  weekly, monthly or yearly (including any it missed while the app was closed).
+- **Your own categories** — add, rename, recolour; set a monthly limit on any spending category.
+- **Savings jars** — set money aside for a goal and watch the jar fill.
+- **Year in review** — the year's highlights, with a shareable picture that never shows amounts.
+- **Extras you switch on in More:** a quick-add bar ("250 coffee"), accounts with transfers
+  between them, and an app lock (PIN, plus fingerprint or face where the device supports it).
+- **Receipt photos (optional)** — with an AI key set, 📷 in the add screen reads a receipt.
 - **Smart import (optional)** — an AI reads a bank statement (PDF, CSV, Excel or photo) and proposes
   entries to review. Off until you add your own API key.
 - Works offline, light and dark mode, 30 currencies.
@@ -39,6 +47,13 @@ choose **Add to Home Screen** (iOS Safari: Share → Add to Home Screen).
 | `js/ai.js` | Optional AI statement import: file reading, masking, provider calls |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA: offline cache, install metadata, icons |
 | `vendor/` | jsPDF, jsPDF-AutoTable, ExcelJS, PDF.js (bundled so everything but the AI call works offline) |
+
+## About the app lock
+
+The lock is a privacy screen: it stops someone who picks up the unlocked phone from opening Penny.
+It does not encrypt the stored data. The PIN is kept only as a salted PBKDF2 hash on the device and
+is not part of backups. A forgotten PIN cannot be recovered; the only way back in is to erase the
+app's data and import a backup file.
 
 ## Smart import and your API key
 

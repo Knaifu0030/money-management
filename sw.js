@@ -1,5 +1,5 @@
 /* Penny service worker — makes the app work offline. Bump VERSION when files change. */
-const VERSION = 'penny-v3';
+const VERSION = 'penny-v4';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/app.js', 'js/export.js', 'js/ai.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
