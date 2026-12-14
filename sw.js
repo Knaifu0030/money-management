@@ -1,5 +1,6 @@
-/* Penny service worker — makes the app work offline. Bump VERSION when files change. */
-const VERSION = 'penny-v5';
+/* Penny service worker — makes the app work offline. Bump VERSION (and APP_V in js/app.js) when files change:
+   installed copies notice the new number, download everything fresh, and reload themselves. */
+const VERSION = 'penny-v6';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/app.js', 'js/export.js', 'js/ai.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',
@@ -7,7 +8,7 @@ const ASSETS = [
   'vendor/fonts/outfit-latin-wght-normal.woff2', 'vendor/fonts/outfit-latin-ext-wght-normal.woff2',
 ];
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

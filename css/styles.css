@@ -316,6 +316,20 @@ div.set { cursor: default; }
 .dots { display: flex; gap: 14px; } .dots i { width: 16px; height: 16px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 14%, transparent); } .dots i.on { background: var(--coral); }
 body.locked > :not(.lock):not(#modal) { visibility: hidden; }
 
+/* Split with friends */
+.search.soft { background: var(--soft); box-shadow: none; padding: 13px 18px; }
+.card-in { background: var(--sun); --line: color-mix(in srgb, var(--ink) 12%, transparent); --soft: var(--tint); --muted: color-mix(in srgb, var(--ink) 70%, transparent); border-radius: 24px; padding: 14px 16px; display: grid; }
+.card-in .set { min-height: 50px; padding: 9px 0; } .lbl2 { font-size: 13px; font-weight: 650; margin-bottom: 4px; }
+.card-in .set small { font-size: 16px; font-weight: 650; color: var(--ink); }
+.acc small + b + small { margin-top: 2px; }
+.si { background: var(--soft); border-radius: 24px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.si-top { display: grid; grid-template-columns: 1fr 92px 38px; gap: 6px; align-items: center; }
+.si-top input { min-width: 0; height: 42px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--card); font-weight: 550; }
+.si-top .si-a { text-align: right; font-weight: 650; } .si-top .x { width: 38px; height: 38px; font-size: 15px; background: var(--card); }
+.si .accs .chip { background: var(--card); padding: 7px 12px; font-size: 13px; } .si .accs .chip.on { background: var(--ink); color: var(--card); }
+.two .field input { min-width: 0; }
+.set select { text-overflow: ellipsis; }
+
 /* AI import */
 .tag { font-size: 11px; font-weight: 650; padding: 4px 10px; border-radius: 99px; background: var(--soft); color: var(--muted); }
 .sheet-body { display: grid; gap: 12px; min-width: 0; }

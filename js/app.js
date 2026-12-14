@@ -32,7 +32,7 @@ const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD', 'JPY
 let CATS = DEFAULT_CATS; // points at the user's own list (S.cats) once data is loaded
 const XFER = { id: 'xfer', e: '🔁', n: 'Transfer', c: '#9AA0AC' };
 const EVERY = { week: 'Weekly', month: 'Monthly', year: 'Yearly' };
-let form = null;
+let form = null, sb = null, curOut = null; // sb: bill being edited · curOut: outing on screen
 const accOn = () => !!S.settings.accounts;
 
 /* ---------- helpers ---------- */
@@ -63,7 +63,7 @@ function guessCurrency() {
 }
 
 /* ---------- state ---------- */
-const defaults = () => ({ currency: guessCurrency(), theme: 'auto', budget: 0, accounts: false, quick: false });
+const defaults = () => ({ currency: guessCurrency(), theme: 'auto', budget: 0, accounts: false, quick: false, split: false });
 const plainText = (v, n) => String(v ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, n);
 function cleanTx(t) {
   if (!t || !['in', 'out', 'xfer'].includes(t.type)) return null;
@@ -73,6 +73,7 @@ function cleanTx(t) {
   if (t.acc) o.acc = String(t.acc);
   if (t.type === 'xfer') { if (!t.acc || !t.to || t.to === t.acc) return null; o.to = String(t.to); }
   if (t.rid) o.rid = String(t.rid);
+  if (t.sid) o.sid = String(t.sid);
   return o;
 }
 function cleanCat(c) {
@@ -91,6 +92,18 @@ function cleanCats(raw) {
   return out;
 }
 const DEFAULT_ACCOUNTS = [{ id: 'cash', name: 'Cash', e: '💵' }, { id: 'bank', name: 'Bank', e: '🏦' }, { id: 'card', name: 'Card', e: '💳' }];
+function cleanOuting(o) {
+  if (!o || !plainText(o.name, 30)) return null;
+  const amt = (v) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100), arr = (a) => (Array.isArray(a) ? a : []);
+  const people = [{ id: 'me', name: 'You' }, ...arr(o.people).filter((p) => p && p.id && p.id !== 'me' && plainText(p.name, 16)).map((p) => ({ id: String(p.id), name: plainText(p.name, 16) }))];
+  const ok = (id) => people.some((p) => p.id === id);
+  const bills = arr(o.bills).map((b) => {
+    const items = arr(b && b.items).map((it) => (it && amt(it.a) > 0 ? { id: String(it.id || uid()), n: plainText(it.n, 40) || 'Item', a: amt(it.a), who: arr(it.who).map(String).filter(ok) } : null)).filter(Boolean);
+    return items.length && ok(b.payer) && /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? { id: String(b.id || uid()), title: plainText(b.title, 40) || 'Bill', date: b.date, payer: String(b.payer), cat: String(b.cat || 'other'), items, extra: amt(b.extra), disc: amt(b.disc) } : null;
+  }).filter(Boolean);
+  const paid = arr(o.paid).map((p) => (p && ok(p.from) && ok(p.to) && amt(p.amount) > 0 ? { id: String(p.id || uid()), from: String(p.from), to: String(p.to), amount: amt(p.amount), date: String(p.date || '') } : null)).filter(Boolean);
+  return { id: String(o.id || uid()), name: plainText(o.name, 30), people, bills, paid, ts: Number(o.ts) || Date.now() };
+}
 function normalize(raw) {
   if (!raw || !Array.isArray(raw.tx)) return null;
   const st = { ...defaults(), ...(raw.settings || {}) };
@@ -103,16 +116,17 @@ function normalize(raw) {
     return t && ['week', 'month', 'year'].includes(r.every) ? { id: String(r.id || uid()), type: t.type, amount: t.amount, cat: t.cat, note: t.note, acc: t.acc, to: t.to, every: r.every, day: Math.min(31, Math.max(1, Number(r.day) || 1)), next: r.next } : null;
   }).filter(Boolean);
   const goals = arr(raw.goals).map((g) => (g && plainText(g.name, 20) && Number(g.target) > 0 ? { id: String(g.id || uid()), name: plainText(g.name, 20), e: plainText(g.e, 8) || '🫙', target: Math.round(Number(g.target) * 100) / 100, saved: Math.max(0, Math.round((Number(g.saved) || 0) * 100) / 100) } : null)).filter(Boolean);
-  return { tx: raw.tx.map(cleanTx).filter(Boolean), settings: st, cats: cleanCats(raw.cats), accounts: accounts.length ? accounts : DEFAULT_ACCOUNTS.map((a) => ({ ...a })), rules, goals };
+  return { tx: raw.tx.map(cleanTx).filter(Boolean), settings: st, cats: cleanCats(raw.cats), accounts: accounts.length ? accounts : DEFAULT_ACCOUNTS.map((a) => ({ ...a })), rules, goals, outings: arr(raw.outings).map(cleanOuting).filter(Boolean) };
 }
 /* Data format version. When the shape of stored data changes, bump DATA_V and add a step to migrate()
    so data written by any older version of the app is upgraded instead of dropped.
-   v1: entries + settings.  v2: adds categories, accounts, repeating rules and savings jars (all optional, filled in by normalize). */
-const DATA_V = 2;
+   v1: entries + settings.  v2: adds categories, accounts, repeating rules and savings jars.  v3: adds outings (split bills).
+   Everything added after v1 is optional and filled in by normalize(). */
+const DATA_V = 3;
 function migrate(raw) {
   if (!raw || typeof raw !== 'object') return raw;
   const v = Number(raw.v) || 1;
-  if (v < 2) raw.v = 2; // nothing to convert: v1 entries are valid v2 entries
+  if (v < 3) raw.v = 3; // nothing to convert: older entries are valid as they are
   return raw;
 }
 let rescue = null; // stored data this version couldn't fully read; kept as a restore point, never discarded
@@ -292,7 +306,7 @@ function vHome() {
     <p class="lbl">You have</p><p class="big num ${len > 16 ? 'xlong' : len > 11 ? 'long' : ''}" id="bal" data-v="${all.net}">${money(ui.shown ?? all.net)}</p>
     ${jarLine(all.net)}<div class="pills"><div class="pill"><i class="in">↓</i><span><small>Came in</small><b class="num">${short(st.inc)}</b></span></div><div class="pill"><i class="out">↑</i><span><small>Went out</small><b class="num">${short(st.out)}</b></span></div></div>
   </section>
-  ${homeExtras(st)}
+  ${homeExtras(st)}${splitHome()}
   ${S.tx.length ? `<button class="card says sun" data-act="tip" aria-label="Another insight"><img src="icons/icon.svg" alt=""><span><p>${esc(tp[ui.tip % tp.length])}</p>${tp.length > 1 ? '<small>Tap for another</small>' : ''}</span></button>` : ''}
   ${S.tx.length ? (b > 0 ? `<section class="card lav">${budget}</section>` : budget) : ''}
   ${S.tx.length >= 20 && (!S.settings.lastBackup || parse(today()) - parse(S.settings.lastBackup) > 30 * 864e5) ? `<section class="card wide rose"><div class="row" style="align-items:center"><span><b>🛟 ${S.settings.lastBackup ? 'It’s been a while since your last backup' : 'You haven’t made a backup yet'}</b><br><span class="sub">One file, so a lost phone isn’t lost money notes.</span></span><button class="btn" data-act="backup">Export</button></div></section>` : ''}
@@ -389,6 +403,7 @@ function vMore() {
     <button class="set" data-act="wipe"><span><b style="color:var(--out)">Erase everything</b><small>${S.tx.length} entr${S.tx.length === 1 ? 'y' : 'ies'} on this device</small></span><em>›</em></button>
   </section>
   <p class="foot">No account. No cloud. Your money stays on this device. 🔒</p>
+  <button class="link" style="justify-self:center" data-act="update-check">Version ${APP_V} · Check for updates</button>
   <input type="file" id="file" accept="application/json,.json" hidden>`;
 }
 
@@ -427,7 +442,7 @@ function openSheet(tx) {
   sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${tx ? 'Edit' : 'Add'}"></div>`;
   drawSheet();
 }
-function closeSheet() { pending = null; form = null; imp?.ctrl?.abort(); imp = null; aiDraft = null; draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
+function closeSheet() { pending = null; form = null; sb = null; curOut = null; imp?.ctrl?.abort(); imp = null; aiDraft = null; draft = null; $('#sheet').hidden = true; $('#sheet').innerHTML = ''; }
 const draftAmount = () => Math.round((parseFloat(draft.amt) || 0) * 100) / 100;
 function amountHtml() {
   const [i, d] = (draft.amt || '0').split('.');
@@ -668,7 +683,8 @@ async function drawSnaps() {
 }
 
 /* ---------- events ---------- */
-let installEvt = null;
+let installEvt = null, swReg = null;
+const APP_V = 6; // shown in More. Keep in step with VERSION in sw.js.
 const ACT = {
   go: (el) => { ui.view = el.dataset.view; ui.limit = 80; render(); scrollTo(0, 0); },
   add: () => openSheet(),
@@ -699,7 +715,7 @@ const ACT = {
     await deliver(new Blob([JSON.stringify({ app: 'penny', v: DATA_V, exported: new Date().toISOString(), ...S }, null, 1)], { type: 'application/json' }), `Penny-backup-${today()}.json`);
     S.settings.lastBackup = today(); save(); render();
   },
-  'restore-merge': async () => { const add = mergeCount(pending); await snapshot('Before adding from a backup'); S.tx.push(...add); pending = null; adopt(S, `Added ${add.length} entr${add.length === 1 ? 'y' : 'ies'} ✓`); },
+  'restore-merge': async () => { const add = mergeCount(pending); await snapshot('Before adding from a backup'); S.tx.push(...add); S.outings.push(...pending.outings.filter((o) => !S.outings.some((x) => x.id === o.id))); pending = null; adopt(S, `Added ${add.length} entr${add.length === 1 ? 'y' : 'ies'} ✓`); },
   'restore-replace': async () => { await snapshot('Before replacing with a backup'); const d = pending; pending = null; adopt(d, `Backup restored ✓ ${d.tx.length} entries`); },
   snaps: drawSnaps,
   'snap-use': async (el) => {
@@ -716,6 +732,12 @@ const ACT = {
     S = normalize({ tx: [], settings: { currency: S.settings.currency, theme: S.settings.theme } }); CATS = S.cats; save(); ui.shown = null; render(); toast('All clear');
     try { await snapRun('readwrite', (st) => st.clear()); } catch {}
   },
+  'update-check': async () => {
+    if (!swReg) { toast('Updates switch on once Penny is opened from its web address.'); return; }
+    toast('Checking…');
+    try { await swReg.update(); } catch { toast('Couldn’t check. Are you online?'); return; }
+    toast(swReg.installing || swReg.waiting ? 'Found a new version. Updating…' : 'You’re on the latest version ✓');
+  },
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); },
 };
 /* ---------- AI statement import (optional, bring-your-own-key) ---------- */
@@ -727,10 +749,10 @@ const HINTS = {
 let aiDraft = null, imp = null;
 const dayFirst = () => { if (S.settings.currency === 'INR') return true; const p = new Intl.DateTimeFormat().formatToParts(new Date()).map((x) => x.type); return p.indexOf('day') < p.indexOf('month'); };
 function sheetShell(title, body) {
-  const sh = $('#sheet');
+  const sh = $('#sheet'), open = !sh.hidden; // already open: swap the content without replaying the slide-in
   draft = null;
   sh.hidden = false;
-  sh.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div>
+  sh.innerHTML = `<div class="panel" ${open ? 'style="animation:none"' : ''} role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div>
     <div class="sheet-top"><button class="x" data-act="close" aria-label="Close">✕</button><b style="text-align:center;font-size:18px">${esc(title)}</b><span></span></div>
     <div id="sheet-body" class="sheet-body">${body}</div></div>`;
 }
@@ -1260,6 +1282,274 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'Enter' && e.target.id?.startsWith('f-')) { e.preventDefault(); ACT['form-save'](); }
 });
 
+/* ---------- 9. split with friends (optional) ----------
+   An outing has people and bills. A bill has one payer and items; each item lists who shared it.
+   Tax / service / tip and discounts are spread in proportion to what each person ordered.
+   Only your own share is written to your entries (linked by tx.sid = bill id); paying friends back adds nothing. */
+const ME = 'me';
+const pName = (o, id) => (id === ME ? 'You' : (o.people.find((p) => p.id === id) || { name: '?' }).name);
+function spread(total, ids, w) { // share whole cents so the parts always add up to the total
+  const T = Math.abs(total), sum = w.reduce((a, x) => a + x, 0);
+  const raw = ids.map((_, i) => (sum > 0 ? (T * w[i]) / sum : T / ids.length)), out = raw.map(Math.floor);
+  let left = T - out.reduce((a, x) => a + x, 0);
+  const order = raw.map((r, i) => [r - Math.floor(r), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let k = 0; left > 0; k++, left--) out[order[k % order.length][1]]++;
+  return Object.fromEntries(ids.map((id, i) => [id, total < 0 ? -out[i] : out[i]]));
+}
+function billShares(o, b) {
+  const ids = o.people.map((p) => p.id), sh = Object.fromEntries(ids.map((i) => [i, 0]));
+  for (const it of b.items) {
+    const who = it.who.filter((i) => i in sh), w = who.length ? who : ids, s = spread(cents(it.a), w, w.map(() => 1));
+    for (const i of w) sh[i] += s[i];
+  }
+  const net = cents(b.extra || 0) - cents(b.disc || 0);
+  if (net) { const s = spread(net, ids, ids.map((i) => Math.max(0, sh[i]))); for (const i of ids) sh[i] += s[i]; }
+  return sh;
+}
+const billTotal = (b) => b.items.reduce((s, it) => s + cents(it.a), 0) + cents(b.extra || 0) - cents(b.disc || 0);
+function outingCalc(o) {
+  const ids = o.people.map((p) => p.id), zero = () => Object.fromEntries(ids.map((i) => [i, 0]));
+  const paid = zero(), share = zero(), net = zero();
+  let total = 0;
+  for (const b of o.bills) {
+    const sh = billShares(o, b), t = billTotal(b);
+    total += t; if (b.payer in paid) paid[b.payer] += t;
+    for (const i of ids) share[i] += sh[i];
+  }
+  for (const i of ids) net[i] = paid[i] - share[i];
+  for (const p of o.paid) if (p.from in net && p.to in net) { net[p.from] += cents(p.amount); net[p.to] -= cents(p.amount); }
+  const owe = ids.filter((i) => net[i] < 0).map((i) => [i, -net[i]]).sort((a, b) => b[1] - a[1]);
+  const due = ids.filter((i) => net[i] > 0).map((i) => [i, net[i]]).sort((a, b) => b[1] - a[1]);
+  const pay = [];
+  for (let a = 0, b = 0; a < owe.length && b < due.length;) {
+    const c = Math.min(owe[a][1], due[b][1]);
+    pay.push({ from: owe[a][0], to: due[b][0], c });
+    if (!(owe[a][1] -= c)) a++; if (!(due[b][1] -= c)) b++;
+  }
+  return { total, paid, share, net, pay, square: o.bills.length > 0 && !pay.length };
+}
+const myNetText = (n) => (n > 0 ? `You’re owed ${money(n / 100)}` : n < 0 ? `You owe ${money(-n / 100)}` : 'All square');
+function syncBill(o, b) { // keep "my share" of a bill as one linked entry in the main list
+  const mine = billShares(o, b)[ME] || 0, i = S.tx.findIndex((t) => t.sid === b.id);
+  if (mine <= 0) { if (i >= 0) S.tx.splice(i, 1); return; }
+  const t = { id: i >= 0 ? S.tx[i].id : uid(), type: 'out', amount: mine / 100, cat: CATS.out.some((c) => c.id === b.cat) ? b.cat : 'other', note: `${b.title} · ${o.name}`.slice(0, 80), date: b.date, ts: i >= 0 ? S.tx[i].ts : Date.now(), acc: i >= 0 ? S.tx[i].acc : S.accounts[0].id, sid: b.id };
+  if (i >= 0) S.tx[i] = t; else S.tx.push(t);
+}
+const dropBills = (ids) => { S.tx = S.tx.filter((t) => !t.sid || !ids.includes(t.sid)); };
+const findPerson = (o, w) => { const k = w.toLowerCase(); return /^(me|i|you|myself|mine)$/.test(k) ? ME : (o.people.find((p) => p.id !== ME && p.name.toLowerCase() === k) || o.people.find((p) => p.id !== ME && p.name.toLowerCase().startsWith(k)) || {}).id; };
+function parseSplit(text, o) { // "pizza 450 ravi me"  ·  "cab 300 all by ravi"
+  let s = text.trim(), payer;
+  const by = s.match(/\s+(?:paid\s+by|by)\s+(\S+)\s*$/i);
+  if (by && findPerson(o, by[1])) { payer = findPerson(o, by[1]); s = s.slice(0, by.index); }
+  const m = s.match(/\d[\d,]*(?:\.\d+)?/);
+  const amount = m ? num(m[0].replace(/,/g, '')) : 0;
+  if (!amount) return null;
+  const who = new Set(), rest = [];
+  for (const w of s.slice(m.index + m[0].length).split(/[\s,&+]+/).filter(Boolean)) {
+    if (/^(all|everyone|everybody)$/i.test(w)) o.people.forEach((p) => who.add(p.id));
+    else { const p = findPerson(o, w); p ? who.add(p) : rest.push(w); }
+  }
+  return { n: plainText(`${s.slice(0, m.index)} ${rest.join(' ')}`.replace(/\s+/g, ' '), 40) || 'Item', a: amount, who: who.size ? [...who] : o.people.map((p) => p.id), payer };
+}
+
+let so = null; // outing being created / renamed
+const outing = (id) => S.outings.find((o) => o.id === id);
+function drawSplits() {
+  curOut = null; sb = null; so = null;
+  const row = (o) => { const c = outingCalc(o); return `<button class="set" data-act="split-open" data-id="${esc(o.id)}"><span><b>${esc(o.name)}</b><small>${o.people.length} people · ${money(c.total / 100)}${o.bills.length ? ' · ' + (c.square ? 'settled ✓' : myNetText(c.net[ME])) : ''}</small></span><em>›</em></button>`; };
+  sheetShell('Split with friends', S.outings.length ? `<div class="rv-list">${[...S.outings].sort((a, b) => b.ts - a.ts).map(row).join('')}</div><button class="btn" data-act="split-new">＋ New outing</button>`
+    : `<div class="empty" style="padding:6px 0"><div style="font-size:44px">🍕</div><h3>Split a bill, keep the friends</h3><p>Start an outing, add who came, then add each bill. Penny works out who pays whom.</p></div><button class="btn" data-act="split-new">Start an outing</button>`);
+}
+function drawOutingForm() {
+  const o = so, known = [...new Set(S.outings.flatMap((x) => x.people).filter((p) => p.id !== ME).map((p) => p.name))].filter((n) => !o.names.toLowerCase().split(',').map((x) => x.trim()).includes(n.toLowerCase())).slice(0, 10);
+  sheetShell(o.id ? 'Edit outing' : 'New outing', `
+    <label class="field"><span>Name</span><input id="so-name" value="${esc(o.name)}" placeholder="Friday dinner" maxlength="30" autocomplete="off"></label>
+    <label class="field"><span>Who came? <small>names with commas — you’re already in</small></span><input id="so-names" value="${esc(o.names)}" placeholder="Ravi, Meera, Sam" maxlength="200" autocomplete="off" autocapitalize="words"></label>
+    ${known.length ? `<div class="chips">${known.map((n) => `<button class="chip" data-act="so-add" data-n="${esc(n)}">＋ ${esc(n)}</button>`).join('')}</div>` : ''}
+    <p class="sub" id="f-msg" style="color:var(--out)" hidden></p>
+    <div class="two">${o.id ? '<button class="btn alt" style="color:var(--out)" data-act="so-del">Delete</button>' : '<button class="btn alt" data-act="splits">Cancel</button>'}<button class="btn" data-act="so-save">Save</button></div>`);
+}
+function saveOuting() {
+  const msg = (t) => { const m = $('#f-msg'); m.textContent = t; m.hidden = false; };
+  const name = plainText(so.name, 30), names = [...new Map(so.names.split(/[,\n]+/).map((n) => plainText(n, 16)).filter((n) => n && !/^(me|you)$/i.test(n)).map((n) => n[0].toUpperCase() + n.slice(1)).map((n) => [n.toLowerCase(), n])).values()];
+  if (!name) return msg('Give the outing a name.');
+  if (!names.length) return msg('Add at least one friend.');
+  if (names.length > 19) return msg('That’s a lot of friends. 20 people is the most.');
+  const cur = so.id && outing(so.id), old = cur ? cur.people : [];
+  const people = [{ id: ME, name: 'You' }, ...names.map((n) => old.find((p) => p.id !== ME && p.name.toLowerCase() === n.toLowerCase()) || { id: uid(), name: n })];
+  if (cur) {
+    const used = new Set(cur.bills.flatMap((b) => [b.payer, ...b.items.flatMap((it) => it.who)]).concat(cur.paid.flatMap((p) => [p.from, p.to])));
+    const gone = old.filter((p) => !people.some((q) => q.id === p.id) && used.has(p.id));
+    if (gone.length) return msg(`${gone[0].name} is on a bill here. Take them off the bills first.`);
+    cur.name = name; cur.people = people; cur.bills.forEach((b) => syncBill(cur, b));
+  } else S.outings.push({ id: uid(), name, people, bills: [], paid: [], ts: Date.now() });
+  const id = cur ? cur.id : S.outings.at(-1).id;
+  save(); render(); drawOuting(id);
+}
+function drawOuting(id) {
+  const o = outing(id); if (!o) return drawSplits();
+  curOut = id; sb = null; so = null;
+  const c = outingCalc(o);
+  const who = o.people.map((p) => `<div class="acc"><small>${esc(pName(o, p.id))}</small><b class="num">${money(c.share[p.id] / 100)}</b><small>${c.paid[p.id] ? 'paid ' + money(c.paid[p.id] / 100) : 'paid nothing'}</small></div>`).join('');
+  const pays = c.pay.map((p) => `<div class="set"><span><b>${esc(pName(o, p.from))} → ${esc(pName(o, p.to))}</b><small class="num">${money(p.c / 100)}</small></span><button class="link" data-act="split-paid" data-from="${esc(p.from)}" data-to="${esc(p.to)}" data-c="${p.c}">Paid ✓</button></div>`).join('');
+  const bills = [...o.bills].sort((a, b) => (a.date < b.date ? 1 : -1)).map((b) => `<button class="set" data-act="bill-edit" data-id="${esc(b.id)}"><span><b>${esc(b.title)}</b><small>${esc(shortDay(b.date))} · ${esc(pName(o, b.payer))} paid · ${b.items.length} item${b.items.length === 1 ? '' : 's'}</small></span><em class="num">${money(billTotal(b) / 100)} ›</em></button>`).join('');
+  sheetShell(o.name, `
+    <div class="wrap-hero" style="background:var(--hero)"><p>${o.bills.length ? 'Spent together' : 'No bills yet'}</p><h3 class="num">${money(c.total / 100)}</h3><p>${o.bills.length ? (c.square ? 'Everyone is square. 🎉' : esc(myNetText(c.net[ME]))) : 'Add the first one below.'}</p></div>
+    ${o.bills.length ? `<div class="acc-grid">${who}</div>` : ''}
+    ${pays ? `<div class="card-in"><b class="lbl2">To settle up</b>${pays}</div>` : ''}
+    <input class="search soft" id="so-quick" placeholder="⚡ “cab 300 all by ${esc((o.people[1] || { name: 'me' }).name.toLowerCase())}” then Enter" aria-label="Quick bill" autocomplete="off" enterkeyhint="done">
+    ${bills ? `<div>${bills}</div>` : ''}
+    <button class="btn" data-act="bill-new">＋ Add a bill</button>
+    <div class="two"><button class="btn alt" data-act="split-edit">✏️ People</button><button class="btn alt" data-act="split-share" ${o.bills.length ? '' : 'disabled'}>📤 Share</button></div>
+    <button class="link" style="justify-self:center" data-act="splits">‹ All outings</button>`);
+  $('#sheet .panel').classList.add('tall');
+}
+function newBill(o) { return { id: '', title: '', date: today(), payer: ME, cat: 'food', items: [{ id: uid(), n: '', a: '', who: o.people.map((p) => p.id) }], extra: '', disc: '' }; }
+function billCheck() {
+  const o = outing(sb.oid), b = sb.bill, items = b.items.filter((it) => it.n.trim() || num(it.a));
+  if (!items.length || items.some((it) => !num(it.a))) return ['Every item needs an amount', false];
+  if (items.some((it) => !it.who.length)) return ['Pick who shared each item', false];
+  const total = items.reduce((s, it) => s + cents(num(it.a)), 0) + cents(num(b.extra)) - cents(num(b.disc));
+  if (total <= 0) return ['The discount is bigger than the bill', false];
+  return [`Save · ${money(total / 100)}`, true, total, o];
+}
+function drawBill() {
+  const o = outing(sb.oid), b = sb.bill, [label, ok, total] = billCheck();
+  const chip = (on, act, attrs, name) => `<button class="chip ${on ? 'on' : ''}" data-act="${act}" ${attrs} aria-pressed="${on}">${esc(name)}</button>`;
+  const item = (it, i) => `<div class="si"><div class="si-top"><input class="si-n" data-i="${i}" value="${esc(it.n)}" placeholder="Item" maxlength="40" aria-label="Item name" autocomplete="off"><input class="si-a num" data-i="${i}" value="${esc(it.a)}" placeholder="0" inputmode="decimal" maxlength="12" aria-label="Item amount" autocomplete="off"><button class="x" data-act="si-del" data-i="${i}" aria-label="Remove item">✕</button></div>
+    <div class="accs">${o.people.map((p) => chip(it.who.includes(p.id), 'si-who', `data-i="${i}" data-p="${esc(p.id)}"`, pName(o, p.id))).join('')}</div></div>`;
+  const mismatch = sb.scanTotal && total && Math.abs(total - sb.scanTotal) > 1;
+  const keep = $('#sheet .panel')?.scrollTop || 0;
+  sheetShell(b.id ? 'Edit bill' : 'New bill', `
+    <div class="extra"><input id="sb-title" value="${esc(b.title)}" placeholder="What was it? (Dinner, cab…)" maxlength="40" aria-label="Bill name" autocomplete="off">
+      <label class="datechip"><span id="date-l">📅 ${esc(shortDay(b.date))}</span><input id="sb-date" type="date" value="${b.date}" max="${today()}" aria-label="Date"></label></div>
+    <div class="accs"><small>Paid</small>${o.people.map((p) => chip(b.payer === p.id, 'sb-payer', `data-p="${esc(p.id)}"`, pName(o, p.id))).join('')}</div>
+    ${b.items.map(item).join('')}
+    <div class="two"><button class="btn alt" data-act="si-add">＋ Item</button>${AI.ready(AI.loadCfg()) ? '<button class="btn alt" data-act="scan">📷 Scan receipt</button>' : '<span></span>'}</div>
+    <input class="search soft" id="sb-quick" placeholder="⚡ “pizza 450 ${esc((o.people[1] || { name: 'me' }).name.toLowerCase())} me” then Enter" aria-label="Quick item" autocomplete="off" enterkeyhint="done">
+    <div class="two"><label class="field"><span>Tax, service, tip</span><input id="sb-extra" value="${esc(b.extra)}" placeholder="0" inputmode="decimal" maxlength="12" autocomplete="off"></label>
+      <label class="field"><span>Discount</span><input id="sb-disc" value="${esc(b.disc)}" placeholder="0" inputmode="decimal" maxlength="12" autocomplete="off"></label></div>
+    <label class="set"><span><b>Your share counts as</b><small>It’s added to your own spending</small></span><select id="sb-cat" aria-label="Category">${CATS.out.map((k) => `<option value="${esc(k.id)}" ${k.id === b.cat ? 'selected' : ''}>${k.e} ${k.n}</option>`).join('')}</select></label>
+    <p class="warn" id="sb-warn" ${mismatch ? '' : 'hidden'}>⚠️ The receipt’s total was ${money((sb.scanTotal || 0) / 100)}. Check the items against it.</p>
+    <button class="save ${ok ? '' : 'wait'}" id="sb-save" data-act="bill-save">${esc(label)}</button>
+    <div class="two">${b.id ? '<button class="btn alt" style="color:var(--out)" data-act="bill-del">Delete bill</button>' : '<span></span>'}<button class="btn alt" data-act="bill-back">Cancel</button></div>`);
+  const p = $('#sheet .panel'); p.classList.add('tall'); p.scrollTop = keep;
+}
+function billRefresh() {
+  const [label, ok, total] = billCheck(), s = $('#sb-save'); if (!s) return;
+  s.textContent = label; s.classList.toggle('wait', !ok);
+  $('#sb-warn').hidden = !(sb.scanTotal && total && Math.abs(total - sb.scanTotal) > 1);
+}
+function saveBill() {
+  const [, ok, , o] = billCheck();
+  if (!ok) { const s = $('#sb-save'); s.classList.remove('shake'); void s.offsetWidth; s.classList.add('shake'); return; }
+  const d = sb.bill, items = d.items.filter((it) => it.n.trim() || num(it.a)).map((it, i) => ({ id: it.id, n: plainText(it.n, 40) || `Item ${i + 1}`, a: num(it.a), who: it.who }));
+  const b = { id: d.id || uid(), title: plainText(d.title, 40) || items[0].n, date: d.date, payer: d.payer, cat: d.cat, items, extra: num(d.extra), disc: num(d.disc) };
+  const i = o.bills.findIndex((x) => x.id === b.id);
+  if (i >= 0) o.bills[i] = b; else o.bills.push(b);
+  syncBill(o, b); save(); ui.shown = null; render(); drawOuting(o.id);
+  if (i < 0) toast(`Added · your share ${money((billShares(o, b)[ME] || 0) / 100)}`);
+}
+function quickBill(text) {
+  const o = outing(curOut), q = o && parseSplit(text, o);
+  if (!q) { toast('Start with what and how much, like “cab 300 all”'); return; }
+  const b = { id: uid(), title: q.n, date: today(), payer: q.payer || ME, cat: (guessEntry(`${q.a} ${q.n}`) || {}).type === 'out' ? guessEntry(`${q.a} ${q.n}`).cat : 'other', items: [{ id: uid(), n: q.n, a: q.a, who: q.who }], extra: 0, disc: 0 };
+  o.bills.push(b); syncBill(o, b); save(); ui.shown = null; render(); drawOuting(o.id);
+  toast(`${b.title} · ${money(q.a)} · ${pName(o, b.payer)} paid`, () => { o.bills = o.bills.filter((x) => x.id !== b.id); dropBills([b.id]); save(); ui.shown = null; render(); if (curOut === o.id) drawOuting(o.id); });
+  $('#so-quick')?.focus();
+}
+async function scanBill(file) {
+  const c = AI.loadCfg(), mine = sb;
+  if (!(await ask({ title: 'Read this receipt?', body: `The photo will be sent to ${AI.hostOf(c)} using your key, exactly as it is.`, ok: 'Send' })) || sb !== mine) return;
+  const btn = $('#sb-save'); btn.textContent = 'Reading the receipt…'; btn.classList.add('wait');
+  try {
+    const img = (await AI.readFile(file)).images?.[0];
+    if (!img) throw new AI.AIError('That isn’t a picture.');
+    const r = await AI.bill(c, img, { cats: CATS.out.map((k) => ({ id: k.id, hint: HINTS.out[k.id] || k.n })), today: today(), dayFirst: dayFirst() });
+    if (sb !== mine) return;
+    const o = outing(sb.oid), all = o.people.map((p) => p.id), b = sb.bill;
+    b.items = [...b.items.filter((it) => it.n.trim() || num(it.a)), ...r.items.map((it) => ({ id: uid(), n: plainText(it.n, 40), a: String(it.a), who: [...all] }))];
+    if (!b.title) b.title = plainText(r.title, 40);
+    b.date = r.date; b.cat = r.cat; b.extra = r.extra ? String(r.extra) : b.extra; b.disc = r.disc ? String(r.disc) : b.disc; sb.scanTotal = r.total ? cents(r.total) : 0;
+    drawBill(); toast(`Found ${r.items.length} item${r.items.length === 1 ? '' : 's'}. Now tap who got what.`);
+  } catch (e) {
+    if (sb !== mine) return;
+    console.error(e); billRefresh(); toast(e instanceof AI.AIError ? e.message : 'Couldn’t read that receipt.');
+  }
+}
+function shareOuting() {
+  const o = outing(curOut), c = outingCalc(o), L = [`${o.name} — ${money(c.total / 100)} together`, ''];
+  for (const p of o.people) L.push(`${p.id === ME ? 'Me' : p.name}: share ${money(c.share[p.id] / 100)}, paid ${money(c.paid[p.id] / 100)}`);
+  L.push('', c.square ? 'All settled ✓' : 'To settle up:');
+  for (const p of c.pay) L.push(`• ${p.from === ME ? 'I pay' : pName(o, p.from) + ' pays'} ${p.to === ME ? 'me' : pName(o, p.to)} ${money(p.c / 100)}`);
+  const text = L.join('\n');
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) navigator.share({ text }).catch(() => {});
+  else navigator.clipboard?.writeText(text).then(() => toast('Summary copied. Paste it in your group chat.'), () => toast('Couldn’t copy the summary'));
+}
+function splitHome() {
+  if (!S.settings.split) return '';
+  const open = S.outings.map((o) => ({ o, c: outingCalc(o) })).filter((x) => !x.c.square).sort((a, b) => b.o.ts - a.o.ts);
+  const net = open.reduce((s, x) => s + (x.c.net[ME] || 0), 0);
+  return `<section class="card peach"><h2>Splits <button class="link" data-act="splits">${S.outings.length ? 'All' : 'Start'}</button></h2>
+    ${open.length ? `<p class="row" style="margin-bottom:6px"><b class="num" style="font-size:20px">${esc(myNetText(net))}</b></p>${open.slice(0, 3).map((x) => `<button class="set" data-act="split-open" data-id="${esc(x.o.id)}"><span><b>${esc(x.o.name)}</b><small>${x.o.bills.length ? esc(myNetText(x.c.net[ME])) : 'No bills yet'}</small></span><em class="num">${money(x.c.total / 100)} ›</em></button>`).join('')}`
+      : `<p class="sub">${S.outings.length ? 'Everyone is square. 🎉' : 'Out with friends? Add the bill and Penny works out who pays whom.'}</p>`}</section>`;
+}
+Object.assign(ACT, {
+  'tog-split': () => { S.settings.split = !S.settings.split; save(); render(); if (S.settings.split) toast('Splits are on. Look for the card on Home.'); },
+  splits: drawSplits, 'split-open': (el) => drawOuting(el.dataset.id),
+  'split-new': () => { so = { id: '', name: '', names: '' }; drawOutingForm(); },
+  'split-edit': () => { const o = outing(curOut); so = { id: o.id, name: o.name, names: o.people.filter((p) => p.id !== ME).map((p) => p.name).join(', ') }; drawOutingForm(); },
+  'so-add': (el) => { so.names = [so.names.trim().replace(/,$/, ''), el.dataset.n].filter(Boolean).join(', '); drawOutingForm(); },
+  'so-save': saveOuting,
+  'so-del': async () => {
+    const o = outing(so.id);
+    if (!(await ask({ title: `Delete “${o.name}”?`, body: `Its ${o.bills.length} bill${o.bills.length === 1 ? '' : 's'} and your share of them will be removed from your entries.`, ok: 'Delete', danger: true }))) return;
+    await snapshot('Before deleting an outing'); dropBills(o.bills.map((b) => b.id)); S.outings = S.outings.filter((x) => x !== o); save(); ui.shown = null; render(); drawSplits();
+  },
+  'split-paid': (el) => {
+    const o = outing(curOut), p = { id: uid(), from: el.dataset.from, to: el.dataset.to, amount: Number(el.dataset.c) / 100, date: today() };
+    o.paid.push(p); save(); render(); drawOuting(o.id);
+    if (outingCalc(o).square) confetti();
+    toast(`${pName(o, p.from)} paid ${pName(o, p.to)} ${money(p.amount)}`, () => { o.paid = o.paid.filter((x) => x.id !== p.id); save(); render(); if (curOut === o.id) drawOuting(o.id); });
+  },
+  'split-share': shareOuting,
+  'bill-new': () => { const o = outing(curOut); sb = { oid: o.id, bill: newBill(o) }; drawBill(); },
+  'bill-edit': (el) => { const o = outing(curOut), b = o.bills.find((x) => x.id === el.dataset.id); sb = { oid: o.id, bill: { ...b, extra: b.extra || '', disc: b.disc || '', items: b.items.map((it) => ({ ...it, a: String(it.a), who: [...it.who] })) } }; drawBill(); },
+  'bill-back': () => drawOuting(sb.oid), 'bill-save': saveBill,
+  'bill-del': () => { const o = outing(sb.oid), id = sb.bill.id; o.bills = o.bills.filter((b) => b.id !== id); dropBills([id]); save(); ui.shown = null; render(); drawOuting(o.id); toast('Bill deleted'); },
+  'sb-payer': (el) => { sb.bill.payer = el.dataset.p; drawBill(); },
+  'si-add': () => { sb.bill.items.push({ id: uid(), n: '', a: '', who: outing(sb.oid).people.map((p) => p.id) }); drawBill(); const n = document.querySelectorAll('.si-n'); n[n.length - 1]?.focus(); },
+  'si-del': (el) => { sb.bill.items.splice(Number(el.dataset.i), 1); if (!sb.bill.items.length) ACT['si-add'](); else drawBill(); },
+  'si-who': (el) => { const it = sb.bill.items[Number(el.dataset.i)], p = el.dataset.p; it.who = it.who.includes(p) ? it.who.filter((x) => x !== p) : [...it.who, p]; el.classList.toggle('on'); el.setAttribute('aria-pressed', it.who.includes(p)); billRefresh(); },
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (so && t.id === 'so-name') so.name = t.value; else if (so && t.id === 'so-names') so.names = t.value;
+  if (!sb) return;
+  if (t.classList.contains('si-n')) sb.bill.items[t.dataset.i].n = t.value;
+  else if (t.classList.contains('si-a')) sb.bill.items[t.dataset.i].a = t.value;
+  else if (t.id === 'sb-title') sb.bill.title = t.value;
+  else if (t.id === 'sb-extra') sb.bill.extra = t.value;
+  else if (t.id === 'sb-disc') sb.bill.disc = t.value;
+  else if (t.id === 'sb-date') { sb.bill.date = t.value || today(); $('#date-l').textContent = '📅 ' + shortDay(sb.bill.date); }
+  else return;
+  billRefresh();
+});
+document.addEventListener('change', (e) => { if (sb && e.target.id === 'sb-cat') sb.bill.cat = e.target.value; });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const t = e.target;
+  if (t.id === 'so-quick') { e.preventDefault(); quickBill(t.value); }
+  else if (sb && t.id === 'sb-quick') {
+    e.preventDefault();
+    const q = parseSplit(t.value, outing(sb.oid));
+    if (!q) { toast('Start with what and how much, like “pizza 450 me”'); return; }
+    const b = sb.bill; b.items = [...b.items.filter((it) => it.n.trim() || num(it.a)), { id: uid(), n: q.n, a: String(q.a), who: q.who }]; if (q.payer) b.payer = q.payer;
+    drawBill(); $('#sb-quick')?.focus();
+  } else if (so && t.id?.startsWith('so-')) { e.preventDefault(); saveOuting(); }
+  else if (sb && t.tagName === 'INPUT') { e.preventDefault(); t.blur(); }
+});
+
 function extrasCard() {
   const st = S.settings;
   return `<section class="card"><h2>Make it yours</h2>
@@ -1271,6 +1561,8 @@ function extrasCard() {
     ${toggleRow('tog-quick', st.quick, 'Quick add bar', 'Type “250 coffee” on Home')}
     ${toggleRow('tog-acc', st.accounts, 'Accounts', 'Cash, bank, card — and moving money between them')}
     ${st.accounts ? '<button class="set" data-act="accounts"><span><b>Manage accounts</b></span><em>›</em></button>' : ''}
+    ${toggleRow('tog-split', st.split, 'Split with friends', 'Shared bills, and who pays whom')}
+    ${st.split ? `<button class="set" data-act="splits"><span><b>Outings</b><small>${S.outings.length ? S.outings.length + ' so far' : 'None yet'}</small></span><em>›</em></button>` : ''}
     ${lockCapable ? toggleRow('tog-lock', !!lock, 'App lock', lock ? (lock.bio ? 'PIN and fingerprint / face' : 'PIN') : 'Ask for a PIN when Penny opens') : ''}
   </section>`;
 }
@@ -1307,7 +1599,7 @@ document.addEventListener('click', (e) => {
   if (e.target.id === 'date') { try { e.target.showPicker?.(); } catch {} }
   const el = e.target.closest('[data-act]');
   if (el && !el.disabled) { ACT[el.dataset.act]?.(el); return; }
-  if (e.target.id === 'sheet' && !['work', 'review'].includes(imp?.step)) closeSheet();
+  if (e.target.id === 'sheet' && !['work', 'review'].includes(imp?.step) && !sb) closeSheet();
 });
 document.addEventListener('input', (e) => {
   const id = e.target.id;
@@ -1321,7 +1613,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'cur') { S.settings.currency = e.target.value; save(); setupFmt(); render(); }
   else if (e.target.id === 'file' && e.target.files[0]) { restore(e.target.files[0]); e.target.value = ''; }
-  else if (e.target.id === 'rcpt' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; scanReceipt(f); }
+  else if (e.target.id === 'rcpt' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; sb ? scanBill(f) : scanReceipt(f); }
   else if (e.target.id === 'imp-acc' && imp) imp.acc = e.target.value;
   else if (e.target.id === 'stmt' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; if (imp) impFile(f); }
   else if (e.target.classList.contains('rv-cat') && imp?.items) imp.items[e.target.dataset.i].cat = e.target.value;
@@ -1353,13 +1645,19 @@ ui.shown = 0;
 render();
 if (lock && lockCapable) showLock('unlock'); else if (autoAdded) toast(`🔁 Added ${autoAdded} repeating entr${plural(autoAdded)}`);
 if (new URLSearchParams(location.search).has('add')) openSheet();
+/* Updates: Penny looks for a new version each time it is opened or brought back to the front, downloads it
+   in the background, then reloads itself once (or offers an Update button if you are in the middle of something). */
+if (sessionStorage.getItem('penny.updated')) { sessionStorage.removeItem('penny.updated'); if (!lock) toast('Penny updated ✓ Your data is untouched.'); }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-  let controlled = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (controlled) toast('Penny was updated. Your data is untouched.', () => location.reload(), 'Reload');
+  const sw = navigator.serviceWorker;
+  let controlled = !!sw.controller, last = Date.now();
+  const midTask = () => !$('#sheet').hidden || !$('#modal').hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+  addEventListener('load', () => sw.register('sw.js', { updateViaCache: 'none' }).then((r) => { swReg = r; }).catch(() => {}));
+  sw.addEventListener('controllerchange', () => {
+    if (controlled) { sessionStorage.setItem('penny.updated', '1'); if (midTask()) toast('A new version is ready.', () => location.reload(), 'Update'); else location.reload(); }
     controlled = true;
   });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && swReg && Date.now() - last > 60000) { last = Date.now(); swReg.update().catch(() => {}); } });
 }
 startupSafety();
 })();

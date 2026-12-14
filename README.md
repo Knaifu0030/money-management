@@ -20,6 +20,10 @@ No account, no server: everything stays on the device.
 - **Year in review** — the year's highlights, with a shareable picture that never shows amounts.
 - **Extras you switch on in More:** a quick-add bar ("250 coffee"), accounts with transfers
   between them, and an app lock (PIN, plus fingerprint or face where the device supports it).
+- **Split with friends (optional)** — start an outing, add who came and each bill, tap who got
+  what (or type "pizza 450 ravi me"). Tax, service and tip are spread in proportion. Penny shows
+  the fewest payments that settle everyone, and adds only your own share to your spending.
+  With an AI key, 📷 reads a receipt into line items.
 - **Receipt photos (optional)** — with an AI key set, 📷 in the add screen reads a receipt.
 - **Smart import (optional)** — an AI reads a bank statement (PDF, CSV, Excel or photo) and proposes
   entries to review. Off until you add your own API key.
@@ -81,6 +85,11 @@ Three things keep it that way:
   (`penny.v1`) and the hosting address the same — a new address is a new, empty storage area.
 - Data the app cannot fully read is never overwritten silently: the original is saved as a
   restore point that can be downloaded.
-- Installed copies show "Penny was updated" with a Reload button when a new version takes over.
+- Installed copies (including on iPhone and iPad) look for a new version every time the app is
+  opened or brought back to the front. It downloads in the background, then the app reloads itself
+  once; if you are in the middle of typing something it shows an **Update** button instead.
+  More → "Check for updates" does the same on demand and shows the version you are on.
+  Nobody has to delete and re-add the app.
 
-When you change any file, bump `VERSION` in `sw.js` so installed copies pick up the update.
+When you change any file, bump `VERSION` in `sw.js` and `APP_V` in `js/app.js` to the same number.
+That number changing is what tells installed copies there is something new.
